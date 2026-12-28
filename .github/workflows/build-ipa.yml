@@ -35,29 +35,15 @@ jobs:
         run: xcodegen generate
 
       - name: List schemes
-        run: xcodebuild -list
+        run: xcodebuild -list -project OpenContainer.xcodeproj 2>/dev/null || xcodebuild -list -workspace OpenContainer.xcworkspace 2>/dev/null || echo "No project found"
 
-      - name: Build OpenContainerApp (standard .ipa)
+      - name: Build OpenContainerApp
         run: |
           set -x
           xcodebuild -scheme OpenContainerApp \
             -configuration Release \
             -sdk iphoneos \
-            -destination "generic/platform=iOS" \
             -derivedDataPath "$PWD/build/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
-
-      - name: Build OpenContainerAppTrollStore (.tipa, no sandbox)
-        run: |
-          set -x
-          xcodebuild -scheme OpenContainerAppTrollStore \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath "$PWD/build/DerivedDataTroll" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -68,12 +54,12 @@ jobs:
           APP_NAME="OpenContainerApp"
           mkdir -p "$PWD/build/Payload"
 
-          # Ищем .app во всех возможных местах DerivedData
+          # Search for .app in DerivedData
           APP_PATH=$(find "$PWD/build/DerivedData" -name "${APP_NAME}.app" -type d 2>/dev/null | head -1)
           if [ -z "$APP_PATH" ]; then
-            echo "ERROR: ${APP_NAME}.app not found in DerivedData"
-            echo "Contents of DerivedData:"
-            find "$PWD/build/DerivedData" -maxdepth 5 -type d 2>/dev/null | head -50
+            echo "ERROR: ${APP_NAME}.app not found"
+            echo "=== DerivedData contents ==="
+            find "$PWD/build/DerivedData" -maxdepth 6 2>/dev/null | head -100
             exit 1
           fi
 
@@ -81,26 +67,7 @@ jobs:
           cp -R "$APP_PATH" "$PWD/build/Payload/"
           cd "$PWD/build/Payload"
           zip -r "$PWD/build/PocketCode.ipa" "${APP_NAME}.app"
-          echo "IPA created: $PWD/build/PocketCode.ipa"
-
-      - name: Find and package PocketCode.tipa (Troll Store)
-        run: |
-          APP_NAME="OpenContainerAppTrollStore"
-          mkdir -p "$PWD/build/PayloadTroll"
-
-          APP_PATH=$(find "$PWD/build/DerivedDataTroll" -name "${APP_NAME}.app" -type d 2>/dev/null | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: ${APP_NAME}.app not found in DerivedDataTroll"
-            echo "Contents of DerivedDataTroll:"
-            find "$PWD/build/DerivedDataTroll" -maxdepth 5 -type d 2>/dev/null | head -50
-            exit 1
-          fi
-
-          echo "Found .app at: $APP_PATH"
-          cp -R "$APP_PATH" "$PWD/build/PayloadTroll/"
-          cd "$PWD/build/PayloadTroll"
-          zip -r "$PWD/build/PocketCode.tipa" "${APP_NAME}.app"
-          echo "TIPA created: $PWD/build/PocketCode.tipa"
+          echo "IPA created at: $PWD/build/PocketCode.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -109,19 +76,10 @@ jobs:
           path: build/PocketCode.ipa
           retention-days: 7
 
-      - name: Upload TIPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PocketCode-tipa
-          path: build/PocketCode.tipa
-          retention-days: 7
-
       - name: Show build results
         run: |
           echo "=== IPA ==="
           ls -lh build/PocketCode.ipa 2>/dev/null || echo "IPA not found"
-          echo "=== TIPA ==="
-          ls -lh build/PocketCode.tipa 2>/dev/null || echo "TIPA not found"
 
   release:
     needs: build
@@ -134,20 +92,12 @@ jobs:
           name: PocketCode-ipa
           path: build/
 
-      - name: Download TIPA artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: PocketCode-tipa
-          path: build/
-
-      - name: Create GitHub Release and attach IPA + TIPA
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          files: |
-            build/PocketCode.ipa
-            build/PocketCode.tipa
+          files: build/PocketCode.ipa
           draft: false
           prerelease: true

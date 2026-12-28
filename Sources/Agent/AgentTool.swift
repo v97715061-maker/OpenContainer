@@ -8,6 +8,8 @@ enum AgentTool: String, CaseIterable, Codable {
     case deleteFile = "delete_file"
     case listFiles = "list_files"
     case runSandbox = "run_sandbox"
+    case analyzeFile = "analyze_file"
+    case compileCode = "compile_code"
 }
 
 /// Результат выполнения инструмента.

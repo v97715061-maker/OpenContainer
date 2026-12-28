@@ -32,6 +32,10 @@ targets:
       SWIFT_OPTIMIZATION_LEVEL: -Owholemoduleassembly
       CODE_SIGNING_ALLOWED: NO
       CODE_SIGNING_REQUIRED: NO
+    frameworks:
+      - path: JavaScriptCore.framework
+        tree: SDKROOT
+        status: Required
     dependencies: []
     settingsGroups: []
 

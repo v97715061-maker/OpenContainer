@@ -31,40 +31,40 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build OpenContainerApp (standard .ipa)
+      - name: Build OpenContainerApp archive
         run: |
-          set -e
+          set -x
           xcodebuild -scheme OpenContainerApp \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -derivedDataPath "$PWD/build/DerivedData" \
+            -archivePath "$PWD/build/OpenContainerApp.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            archive
 
-      - name: Build OpenContainerAppTrollStore (.tipa, no sandbox)
+      - name: Build OpenContainerAppTrollStore archive (.tipa, no sandbox)
         run: |
-          set -e
+          set -x
           xcodebuild -scheme OpenContainerAppTrollStore \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -derivedDataPath "$PWD/build/DerivedDataTroll" \
+            -archivePath "$PWD/build/OpenContainerAppTrollStore.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            archive
 
       - name: Package PocketCode.ipa
         run: |
           APP_NAME="OpenContainerApp"
           mkdir -p "$PWD/build/Payload"
 
-          APP_PATH=$(find "$PWD/build/DerivedData" -name "${APP_NAME}.app" -type d | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: .app not found in DerivedData" && exit 1
+          APP_PATH="$PWD/build/OpenContainerApp.xcarchive/Products/Applications/${APP_NAME}.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: .app not found at $APP_PATH" && exit 1
           fi
 
           cp -R "$APP_PATH" "$PWD/build/Payload/"
@@ -76,9 +76,9 @@ jobs:
           APP_NAME="OpenContainerAppTrollStore"
           mkdir -p "$PWD/build/PayloadTroll"
 
-          APP_PATH=$(find "$PWD/build/DerivedDataTroll" -name "${APP_NAME}.app" -type d | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: .app not found in DerivedDataTroll" && exit 1
+          APP_PATH="$PWD/build/OpenContainerAppTrollStore.xcarchive/Products/Applications/${APP_NAME}.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: .app not found at $APP_PATH" && exit 1
           fi
 
           cp -R "$APP_PATH" "$PWD/build/PayloadTroll/"

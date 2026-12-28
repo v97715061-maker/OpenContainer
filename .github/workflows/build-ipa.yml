@@ -3,11 +3,13 @@ name: Build IPA
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
-  push:
-    tags: [ 'v*' ]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -19,9 +21,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Select Xcode 15
-        run: sudo xcode-select -switch /Applications/Xcode_15.app/Contents/Developer || true
 
       - name: Install XcodeGen
         run: |
@@ -46,10 +45,11 @@ jobs:
       - name: Package PocketCode.ipa
         id: package
         run: |
+          APP_NAME="OpenContainerApp"
           mkdir -p "$PWD/build/Payload"
-          cp -R "$PWD/build/OpenContainerApp.xcarchive/Products/Applications/OpenContainerApp.app" "$PWD/build/Payload/"
+          cp -R "$PWD/build/OpenContainerApp.xcarchive/Products/Applications/${APP_NAME}.app" "$PWD/build/Payload/"
           cd "$PWD/build/Payload"
-          zip -r "$PWD/build/PocketCode.ipa" OpenContainerApp.app
+          zip -r "$PWD/build/PocketCode.ipa" "${APP_NAME}.app"
           echo "ipa-path=$PWD/build/PocketCode.ipa" >> $GITHUB_OUTPUT
 
       - name: Upload IPA artifact
@@ -75,11 +75,10 @@ jobs:
 
       - name: Create GitHub Release and attach IPA
         uses: softprops/action-gh-release@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
           files: build/PocketCode.ipa
           draft: false
-          prerelease: false
+          prerelease: true

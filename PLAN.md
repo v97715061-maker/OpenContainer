@@ -76,21 +76,24 @@
 
 ---
 
-## Этап 5. Сборка .ipa, CI и релиз
+## Этап 5. Сборка .ipa, .tipa (Troll Store), CI и релиз
 
-**Цель:** наладить стабильную сборку `.ipa` в CI и подготовить к распространению.
+**Цель:** наладить стабильную сборку `.ipa` и `.tipa` в CI и подготовить к распространению.
 
 **Задачи:**
 1. [ ] Прогнать полный набор тестов на CI (`xcodebuild -test`).
-2. [ ] Проверить, что workflow собирает `PocketCode.ipa` без кодсайна (`ad-hoc`-метод, `CODE_SIGNING_ALLOWED=NO`).
-3. [ ] Загружать `.ipa` в GitHub Artefacts и/или GitHub Releases после успешной сборки.
-4. [ ] Создать релизный тег (`v1.0.0`) и составить changelog.
-5. [ ] Добавить шаблоны Pull Request и Issue в `.github/`, защиту ветки `main`.
-6. [ ] Поддерживать актуальность `PLAN.md` (отмечать выполненные пункты `[x]`, обновлять при изменении `project.yml`).
+2. [ ] Проверить, что workflow собирает `PocketCode.ipa` без кодсайна (`CODE_SIGNING_ALLOWED=NO`).
+3. [ ] Добавить цель `OpenContainerAppTrollStore` в `project.yml` — приложение без sandbox для Troll Store (другой `PRODUCT_BUNDLE_IDENTIFIER`).
+4. [ ] Собрать `PocketCode.tipa` из таргета `OpenContainerAppTrollStore` (без sandbox-ограничений, для установки через Troll Store).
+5. [ ] Загружать `.ipa` и `.tipa` в GitHub Artefacts и/или GitHub Releases после успешной сборки.
+6. [ ] Создать релизный тег (`v1.0.0`) и составить changelog.
+7. [ ] Добавить шаблоны Pull Request и Issue в `.github/`, защиту ветки `main`.
+8. [ ] Поддерживать актуальность `PLAN.md` (отмечать выполненные пункты `[x]`, обновлять при изменении `project.yml`).
 
 **Критерии завершения этапа:**
 - Все тесты проходят на CI;
 - `PocketCode.ipa` стабильно собирается и публикуется;
+- `PocketCode.tipa` стабильно собирается и публикуется (версия для Troll Store без sandbox);
 - Репозиторий готов к командной разработке.
 
 ---
@@ -103,17 +106,30 @@
 | 2. Базовое приложение | 2–3 дня | Скелет SwiftUI, навигация, Info.plist |
 | 3. Ядро агента | 1–2 недели | `LLMProvider`, `LocalLlamaProvider`, `OpenAICompatibleProvider`, `AgentLoop`, инструменты |
 | 4. Hub и Sandbox | 3–5 дней | Загрузка `.gguf` с Hugging Face, выполнение кода в沙блоке, unit-тесты |
-| 5. Сборка и релиз | 2–3 дня | Тесты на CI, `PocketCode.ipa` артефакт, тег v1.0.0, шаблоны PR/Issue |
+| 5. Сборка и релиз | 2–3 дня | Тесты на CI, `PocketCode.ipa` + `PocketCode.tipa` артефакты, тег v1.0.0, шаблоны PR/Issue |
 
 ---
 
 ### Рекомендации по инструментам
 
 - **Генератор проекта:** XcodeGen (`project.yml` → `*.xcodeproj`, не коммитится)
-- **Сборка:** Xcode 15+, `xcodebuild` (без кодсайна для `.ipa`)
+- **Сборка:** Xcode 15+, `xcodebuild` (без кодсайна для `.ipa` и `.tipa`)
 - **CI:** GitHub Actions на `macos-latest`
 - **Язык:** Swift 5.9+, SwiftUI (iOS 16.0+)
 - **Менеджер пакетов:** Swift Package Manager (SPM) через `project.yml`
 - **Тесты:** XCTest
 - **Модели:** `.gguf` (llama.cpp / LLM.swift) локально + OpenAI-совместимые API удалённо
 - **Хранение моделей:** `Application Support/Models`
+- **Troll Store:** отдельный таргет `OpenContainerAppTrollStore` без sandbox, сборка `.tipa`
+
+---
+
+### Различие между .ipa и .tipa
+
+| Параметр | `.ipa` (стандартный) | `.tipa` (Troll Store) |
+|----------|---------------------|----------------------|
+| Таргет | `OpenContainerApp` | `OpenContainerAppTrollStore` |
+| Bundle ID | `com.example.opencontainer` | `com.example.opencontainer.trollstore` |
+| Sandbox | Стандартные ограничения iOS | Без sandbox (Troll Store обходит ограничения) |
+| Установка | App Store / TestFlight / Ad-hoc | Troll Store (требуется jailbreak / альтернативный магазин) |
+| Кодсайн | Без кодсайна (CI) | Без кодсайна (CI) |

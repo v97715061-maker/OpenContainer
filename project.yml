@@ -36,6 +36,34 @@ targets:
     dependencies: []
     settingsGroups: []
 
+  OpenContainerAppTrollStore:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/App
+      - path: Sources/Workspace
+      - path: Sources/LLM
+      - path: Sources/Hub
+      - path: Sources/Sandbox
+      - path: Sources/Agent
+      - path: Sources/UI
+    info:
+      path: Sources/App/Info.plist
+    settings:
+      INFOPLIST_FILE: $PROJECT_DIR/Sources/App/Info.plist
+      SWIFT_VERSION: "5.9"
+      SWIFT_OPTIMIZATION_LEVEL: -Owholemoduleassembly
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGNING_REQUIRED: NO
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.opencontainer.trollstore
+    frameworks:
+      - path: JavaScriptCore.framework
+        tree: SDKROOT
+        status: Required
+    dependencies: []
+    settingsGroups: []
+
   OpenContainerAppTests:
     type: bundle.unit-test
     platform: iOS
@@ -58,6 +86,17 @@ schemes:
       config: Debug
       targets:
         - target: OpenContainerAppTests
+    archive:
+      config: Release
+    profile:
+      config: Release
+
+  OpenContainerAppTrollStore:
+    build:
+      targets:
+        OpenContainerAppTrollStore: all
+    run:
+      config: Debug
     archive:
       config: Release
     profile:

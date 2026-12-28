@@ -1,0 +1,54 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen || true
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build archive (no code signing)
+        run: |
+          xcodebuild -scheme OpenContainerApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$PWD/build/OpenContainerApp.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive
+
+      - name: Package PocketCode.ipa
+        run: |
+          mkdir -p "$PWD/build/Payload"
+          cp -R "$PWD/build/OpenContainerApp.xcarchive/Products/Applications/OpenContainerApp.app" "$PWD/build/Payload/"
+          cd "$PWD/build/Payload"
+          zip -r "$PWD/build/PocketCode.ipa" OpenContainerApp.app
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketCode-ipa
+          path: build/PocketCode.ipa
+          retention-days: 7
+
+      - name: Show build results
+        run: ls -lh build/PocketCode.ipa

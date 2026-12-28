@@ -1,0 +1,24 @@
+# Xcode
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+.xcscmblueprint
+
+# Swift / Package
+.build/
+Packages/
+.package.resolved
+
+# macOS
+.DS_Store
+
+# XcodeGen artifacts (генерируются из project.yml, не коммитить)
+*.xcodeproj
+
+# Fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots
+fastlane/test_output

@@ -1,0 +1,63 @@
+name: OpenContainer
+
+options:
+  bundleIdPrefix: com.example.opencontainer
+  deploymentTarget:
+    iOS: "16.0"
+  createsIntergroups: false
+  xcodeVersion: "15.0"
+
+configFile: .xcconfig
+
+packages: {}
+
+targets:
+  OpenContainerApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/App
+      - path: Sources/Workspace
+      - path: Sources/LLM
+      - path: Sources/Hub
+      - path: Sources/Sandbox
+      - path: Sources/Agent
+      - path: Sources/UI
+    info:
+      path: Sources/App/Info.plist
+    settings:
+      INFOPLIST_FILE: $PROJECT_DIR/Sources/App/Info.plist
+      SWIFT_VERSION: "5.9"
+      SWIFT_OPTIMIZATION_LEVEL: -Owholemoduleassembly
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGNING_REQUIRED: NO
+    dependencies: []
+    settingsGroups: []
+
+  OpenContainerAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/OpenContainerAppTests
+    dependencies:
+      - target: OpenContainerApp
+    settings:
+      SWIFT_VERSION: "5.9"
+
+schemes:
+  OpenContainerApp:
+    build:
+      targets:
+        OpenContainerApp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - target: OpenContainerAppTests
+    archive:
+      config: Release
+    profile:
+      config: Release

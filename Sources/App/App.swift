@@ -1,0 +1,10 @@
+import SwiftUI
+
+@main
+struct OpenContainerApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+        }
+    }
+}

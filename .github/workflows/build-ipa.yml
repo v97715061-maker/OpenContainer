@@ -22,7 +22,10 @@ jobs:
 
       - name: Install XcodeGen
         run: |
-          curl -fsSL https://raw.githubusercontent.com/yonaskolb/XcodeGen/main/install.sh | sh
+          brew install xcodegen || true
+          if ! command -v xcodegen &> /dev/null; then
+            curl -fsSL https://raw.githubusercontent.com/yonaskolb/XcodeGen/main/install.sh | sh
+          fi
           xcodegen --version
 
       - name: Generate Xcode project

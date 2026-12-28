@@ -20,6 +20,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Show Xcode version
+        run: xcodebuild -version
+
       - name: Install XcodeGen
         run: |
           brew install xcodegen || true
@@ -31,59 +34,73 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build OpenContainerApp archive
+      - name: List schemes
+        run: xcodebuild -list
+
+      - name: Build OpenContainerApp (standard .ipa)
         run: |
           set -x
           xcodebuild -scheme OpenContainerApp \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -archivePath "$PWD/build/OpenContainerApp.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            archive
+            build
 
-      - name: Build OpenContainerAppTrollStore archive (.tipa, no sandbox)
+      - name: Build OpenContainerAppTrollStore (.tipa, no sandbox)
         run: |
           set -x
           xcodebuild -scheme OpenContainerAppTrollStore \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -archivePath "$PWD/build/OpenContainerAppTrollStore.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedDataTroll" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            archive
+            build
 
-      - name: Package PocketCode.ipa
+      - name: Find and package PocketCode.ipa
         run: |
           APP_NAME="OpenContainerApp"
           mkdir -p "$PWD/build/Payload"
 
-          APP_PATH="$PWD/build/OpenContainerApp.xcarchive/Products/Applications/${APP_NAME}.app"
-          if [ ! -d "$APP_PATH" ]; then
-            echo "ERROR: .app not found at $APP_PATH" && exit 1
+          # Ищем .app во всех возможных местах DerivedData
+          APP_PATH=$(find "$PWD/build/DerivedData" -name "${APP_NAME}.app" -type d 2>/dev/null | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: ${APP_NAME}.app not found in DerivedData"
+            echo "Contents of DerivedData:"
+            find "$PWD/build/DerivedData" -maxdepth 5 -type d 2>/dev/null | head -50
+            exit 1
           fi
 
+          echo "Found .app at: $APP_PATH"
           cp -R "$APP_PATH" "$PWD/build/Payload/"
           cd "$PWD/build/Payload"
           zip -r "$PWD/build/PocketCode.ipa" "${APP_NAME}.app"
+          echo "IPA created: $PWD/build/PocketCode.ipa"
 
-      - name: Package PocketCode.tipa (Troll Store)
+      - name: Find and package PocketCode.tipa (Troll Store)
         run: |
           APP_NAME="OpenContainerAppTrollStore"
           mkdir -p "$PWD/build/PayloadTroll"
 
-          APP_PATH="$PWD/build/OpenContainerAppTrollStore.xcarchive/Products/Applications/${APP_NAME}.app"
-          if [ ! -d "$APP_PATH" ]; then
-            echo "ERROR: .app not found at $APP_PATH" && exit 1
+          APP_PATH=$(find "$PWD/build/DerivedDataTroll" -name "${APP_NAME}.app" -type d 2>/dev/null | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: ${APP_NAME}.app not found in DerivedDataTroll"
+            echo "Contents of DerivedDataTroll:"
+            find "$PWD/build/DerivedDataTroll" -maxdepth 5 -type d 2>/dev/null | head -50
+            exit 1
           fi
 
+          echo "Found .app at: $APP_PATH"
           cp -R "$APP_PATH" "$PWD/build/PayloadTroll/"
           cd "$PWD/build/PayloadTroll"
           zip -r "$PWD/build/PocketCode.tipa" "${APP_NAME}.app"
+          echo "TIPA created: $PWD/build/PocketCode.tipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -101,8 +118,10 @@ jobs:
 
       - name: Show build results
         run: |
-          ls -lh build/PocketCode.ipa
-          ls -lh build/PocketCode.tipa
+          echo "=== IPA ==="
+          ls -lh build/PocketCode.ipa 2>/dev/null || echo "IPA not found"
+          echo "=== TIPA ==="
+          ls -lh build/PocketCode.tipa 2>/dev/null || echo "TIPA not found"
 
   release:
     needs: build

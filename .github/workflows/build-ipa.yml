@@ -20,6 +20,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Select Xcode 15
+        run: sudo xcode-select -switch /Applications/Xcode_15.app/Contents/Developer || true
+
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen &> /dev/null; then

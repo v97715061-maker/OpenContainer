@@ -7,8 +7,6 @@ options:
   createsIntergroups: false
   xcodeVersion: "15.0"
 
-configFile: .xcconfig
-
 packages: {}
 
 targets:

@@ -29,8 +29,24 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen and ldid
-        run: brew install xcodegen ldid
+      - name: Install XcodeGen and ldid (prebuilt binaries, no Homebrew)
+        run: |
+          set -euo pipefail
+          TOOLS="$RUNNER_TEMP/tools"
+          PREFIX="$TOOLS/prefix"
+          rm -rf "$TOOLS"
+          mkdir -p "$TOOLS" "$PREFIX"
+          # Homebrew не собирает бутылки для Intel macOS — ставим готовые релизы.
+          curl -fsSL -o "$TOOLS/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q -o "$TOOLS/xcodegen.zip" -d "$TOOLS/xcodegen-unpacked"
+          PREFIX="$PREFIX" bash "$TOOLS/xcodegen-unpacked/xcodegen/install.sh" "$PREFIX"
+          curl -fsSL -o "$PREFIX/bin/ldid" \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+          chmod +x "$PREFIX/bin/ldid" "$PREFIX/bin/xcodegen"
+          echo "$PREFIX/bin" >> "$GITHUB_PATH"
+          "$PREFIX/bin/xcodegen" --version
+          "$PREFIX/bin/ldid" -h 2>&1 | head -2 || true
 
       - name: Generate Xcode project
         run: xcodegen generate

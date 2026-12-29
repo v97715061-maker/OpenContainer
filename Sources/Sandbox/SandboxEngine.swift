@@ -1,7 +1,7 @@
 import Foundation
 import JavaScriptCore
 
-/// Результат выполнения кода в沙блоке.
+/// Результат выполнения кода в песочнице.
 struct ExecutionResult {
     let exitCode: Int
     let stdout: String
@@ -15,28 +15,54 @@ struct ExecutionResult {
 /// Используется JavaScriptCore для выполнения JS-кода в изолированном контексте.
 final class SandboxEngine {
     private let context: JSContext
+    /// Буфер вывода `log(...)` / `console.log(...)` из JavaScript.
+    private var output: [String] = []
 
     init() {
         self.context = JSContext()
-        context.exceptionHandler = { _, exception in
-            print("JS Exception: \(exception?.toString() ?? "unknown")")
-        }
-        // Базовые безопасные привязки
-        context.setObject(unsafeBitcast(consoleLog, to: AnyObject.self), forKeyedSubscript: "log" as NSCopying & NSObjectProtocol)
-    }
 
-    private func consoleLog(_ arguments: [Any]?) {
-        guard let args = arguments else { return }
-        print(args.map { String(describing: $0) }.joined(separator: " "))
+        context.exceptionHandler = { _, exception in
+            _ = exception?.toString()
+        }
+
+        // Мост JS -> Swift: глобальная функция log(message).
+        // В JavaScriptCore передаётся именно Objective-C block (@convention(block)),
+        // а не ссылка на метод Swift-класса.
+        let logBlock: @convention(block) (String) -> Void = { [weak self] message in
+            self?.output.append(message)
+        }
+        context.setObject(
+            unsafeBitCast(logBlock, to: AnyObject.self),
+            forKeyedSubscript: "log" as NSString
+        )
+
+        // console.log(...) с любым числом аргументов через JS-шим поверх log().
+        context.evaluateScript("""
+        var console = {
+            log: function() {
+                var parts = [];
+                for (var i = 0; i < arguments.length; i++) {
+                    parts.push(String(arguments[i]));
+                }
+                log(parts.join(' '));
+            }
+        };
+        """)
     }
 
     /// Выполняет код и возвращает результат.
     func run(code: String) -> ExecutionResult {
+        output.removeAll()
+        context.exception = nil
+
         let result = context.evaluateScript(code)
-        let stdout = result?.toString() ?? ""
-        let exitCode = (context.exception != nil) ? 1 : 0
-        let stderr = context.exception?.toString() ?? ""
-        return ExecutionResult(exitCode: exitCode, stdout: stdout, stderr: stderr)
+
+        if let exception = context.exception {
+            let stderr = exception.toString() ?? "Неизвестная ошибка JavaScript"
+            return ExecutionResult(exitCode: 1, stdout: drainOutput(), stderr: stderr)
+        }
+
+        return ExecutionResult(exitCode: 0, stdout: combine(output: drainOutput(), value: result), stderr: "")
     }
 
     /// Компилирует (проверяет синтаксис) и выполняет код через JS-среду.
@@ -48,7 +74,10 @@ final class SandboxEngine {
             return ExecutionResult(exitCode: 1, stdout: "", stderr: "Ошибка компиляции: пустой код")
         }
 
-        // Обёртка для захвата console.log и ошибок
+        output.removeAll()
+        context.exception = nil
+
+        // Обёртка для перехвата ошибок выполнения.
         let wrapped = """
         (function() {
             try {
@@ -65,11 +94,30 @@ final class SandboxEngine {
             let stderr = exception.toString() ?? "Неизвестная ошибка"
             // Пытаемся извлечь номер строки из сообщения JS
             let lineInfo = extractLineNumber(from: stderr)
-            return ExecutionResult(exitCode: 1, stdout: "", stderr: lineInfo)
+            return ExecutionResult(exitCode: 1, stdout: drainOutput(), stderr: lineInfo)
         }
 
-        let stdout = result?.toString() ?? ""
-        return ExecutionResult(exitCode: 0, stdout: stdout, stderr: "")
+        return ExecutionResult(
+            exitCode: 0,
+            stdout: combine(output: drainOutput(), value: result),
+            stderr: ""
+        )
+    }
+
+    /// Забирает накопленный вывод и очищает буфер.
+    private func drainOutput() -> String {
+        let text = output.joined(separator: "\n")
+        output.removeAll()
+        return text
+    }
+
+    /// Объединяет вывод `log(...)` с результатом выражения (если он не undefined/null).
+    private func combine(output: String, value: JSValue?) -> String {
+        guard let value, !value.isUndefined, !value.isNull,
+              let rendered = value.toString(), !rendered.isEmpty else {
+            return output
+        }
+        return output.isEmpty ? rendered : output + "\n" + rendered
     }
 
     /// Извлекает информацию о строке из сообщения об ошибке JS.

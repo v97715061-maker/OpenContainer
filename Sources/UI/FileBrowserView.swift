@@ -11,10 +11,10 @@ struct FileBrowserView: View {
     var body: some View {
         VStack {
             if files.isEmpty {
-                ContentUnavailableView(
-                    "Нет файлов",
+                EmptyStateView(
+                    title: "Нет файлов",
                     systemImage: "doc",
-                    description: Text("Создайте первый файл в рабочей области")
+                    message: "Создайте первый файл в рабочей области"
                 )
             } else {
                 List(files, id: \.path) { url in
@@ -63,20 +63,17 @@ struct FileBrowserView: View {
 
     private func reloadFiles() {
         isLoading = true
-        DispatchQueue.global().async {
+        Task {
             do {
-                let urls = try WorkspaceManager.listFiles()
-                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                DispatchQueue.main.async {
-                    self.files = urls
-                    self.isLoading = false
-                }
+                let urls = try await Task.detached(priority: .userInitiated) {
+                    try WorkspaceManager.listFiles()
+                        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                }.value
+                files = urls
             } catch {
-                DispatchQueue.main.async {
-                    self.message = "Ошибка чтения: \(error.localizedDescription)"
-                    self.isLoading = false
-                }
+                message = "Ошибка чтения: \(error.localizedDescription)"
             }
+            isLoading = false
         }
     }
 

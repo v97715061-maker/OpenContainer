@@ -78,10 +78,10 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             if messages.isEmpty {
-                ContentUnavailableView(
-                    "Нет сообщений",
+                EmptyStateView(
+                    title: "Нет сообщений",
                     systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Напишите первое сообщение")
+                    message: "Напишите первое сообщение"
                 )
             } else {
                 List {

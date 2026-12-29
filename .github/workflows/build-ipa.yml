@@ -11,93 +11,194 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 90
+    # Intel-пул GitHub-hosted macOS-раннеров: свободнее, чем arm64 (macos-latest).
+    # Запасной вариант: macos-26-intel
+    runs-on: macos-15-intel
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen
-        run: |
-          brew install xcodegen || true
-          if ! command -v xcodegen &> /dev/null; then
-            curl -fsSL https://raw.githubusercontent.com/yonaskolb/XcodeGen/main/install.sh | sh
-          fi
-          xcodegen --version
+      - name: Install XcodeGen and ldid
+        run: brew install xcodegen ldid
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: List schemes
-        run: xcodebuild -list -project OpenContainer.xcodeproj 2>/dev/null || xcodebuild -list -workspace OpenContainer.xcworkspace 2>/dev/null || echo "No project found"
-
-      - name: Build OpenContainerApp
+      - name: Run unit tests
         run: |
-          set -x
-          xcodebuild -scheme OpenContainerApp \
+          set -euo pipefail
+          mkdir -p build
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [0-9][^(]*' | sed 's/ *$//' || true)
+          if [ -z "$DEVICE" ]; then
+            echo "ERROR: no available iPhone simulator found"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Using simulator: $DEVICE"
+          xcodebuild test \
+            -project OpenContainer.xcodeproj \
+            -scheme OpenContainerApp \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,name=${DEVICE},OS=latest" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/test.log
+
+      - name: Build OpenContainerApp (standard .ipa)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project OpenContainer.xcodeproj \
+            -scheme OpenContainerApp \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath "$PWD/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            2>&1 | tee build/build-std.log
 
-      - name: Find and package PocketCode.ipa
+      - name: Build OpenContainerAppTrollStore (.tipa)
         run: |
-          APP_NAME="OpenContainerApp"
-          mkdir -p "$PWD/build/Payload"
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project OpenContainer.xcodeproj \
+            -scheme OpenContainerAppTrollStore \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$PWD/build/DerivedDataTroll" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/build-troll.log
 
-          # Search for .app in DerivedData
-          APP_PATH=$(find "$PWD/build/DerivedData" -name "${APP_NAME}.app" -type d 2>/dev/null | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: ${APP_NAME}.app not found"
-            echo "=== DerivedData contents ==="
-            find "$PWD/build/DerivedData" -maxdepth 6 2>/dev/null | head -100
+      - name: Fakesign TrollStore build with no-sandbox entitlements
+        run: |
+          set -euo pipefail
+          APP="$PWD/build/DerivedDataTroll/Build/Products/Release-iphoneos/OpenContainerAppTrollStore.app"
+          if [ ! -d "$APP" ]; then
+            echo "ERROR: TrollStore .app not found at $APP"
+            exit 1
+          fi
+          ldid -S"$PWD/Config/TrollStore.entitlements" "$APP/OpenContainerAppTrollStore"
+          echo "=== Embedded entitlements ==="
+          ldid -e "$APP/OpenContainerAppTrollStore"
+          ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.private.security.no-sandbox"
+          ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "platform-application"
+
+      - name: Package PocketCode.ipa and PocketCode.tipa
+        run: |
+          set -euo pipefail
+          STD_APP="$PWD/build/DerivedData/Build/Products/Release-iphoneos/OpenContainerApp.app"
+          TROLL_APP="$PWD/build/DerivedDataTroll/Build/Products/Release-iphoneos/OpenContainerAppTrollStore.app"
+          if [ ! -d "$STD_APP" ]; then
+            echo "ERROR: standard .app not found at $STD_APP"
+            exit 1
+          fi
+          if [ ! -d "$TROLL_APP" ]; then
+            echo "ERROR: TrollStore .app not found at $TROLL_APP"
             exit 1
           fi
 
-          echo "Found .app at: $APP_PATH"
-          cp -R "$APP_PATH" "$PWD/build/Payload/"
-          cd "$PWD/build/Payload"
-          zip -r "$PWD/build/PocketCode.ipa" "${APP_NAME}.app"
-          echo "IPA created at: $PWD/build/PocketCode.ipa"
+          rm -rf build/stage-ipa build/stage-tipa
+          mkdir -p build/stage-ipa/Payload build/stage-tipa/Payload
+          cp -R "$STD_APP" build/stage-ipa/Payload/
+          cp -R "$TROLL_APP" build/stage-tipa/Payload/
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+          rm -f build/PocketCode.ipa build/PocketCode.tipa
+          (cd build/stage-ipa && zip -qry ../PocketCode.ipa Payload)
+          (cd build/stage-tipa && zip -qry ../PocketCode.tipa Payload)
+
+          echo "=== PocketCode.ipa ==="
+          unzip -l build/PocketCode.ipa | grep -E "Payload/OpenContainerApp\.app/(Info\.plist|OpenContainerApp)$"
+          echo "=== PocketCode.tipa ==="
+          unzip -l build/PocketCode.tipa | grep -E "Payload/OpenContainerAppTrollStore\.app/(Info\.plist|OpenContainerAppTrollStore)$"
+          ls -lh build/PocketCode.ipa build/PocketCode.tipa
+
+      - name: Upload PocketCode.ipa artifact
+        uses: actions/upload-artifact@v7
         with:
           name: PocketCode-ipa
           path: build/PocketCode.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload PocketCode.tipa artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PocketCode-tipa
+          path: build/PocketCode.tipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: build/*.log
+          if-no-files-found: ignore
           retention-days: 7
 
-      - name: Show build results
+      - name: Annotate build errors on failure
+        if: failure()
         run: |
-          echo "=== IPA ==="
-          ls -lh build/PocketCode.ipa 2>/dev/null || echo "IPA not found"
+          shopt -s nullglob
+          LOGS=(build/*.log)
+          if [ ${#LOGS[@]} -eq 0 ]; then
+            echo "::error title=Build::No xcodebuild logs were produced"
+            exit 0
+          fi
+          for f in "${LOGS[@]}"; do
+            echo "=== Errors in $f ==="
+            grep -nE "error:|BUILD FAILED|The following build commands failed|Testing failed|failed \(" "$f" | sort -u | head -20 || true
+          done
+          grep -hE "error:|BUILD FAILED|The following build commands failed|Testing failed" "${LOGS[@]}" | sort -u | head -8 | while IFS= read -r line; do
+            msg=$(printf '%s' "$line" | tr '\r\n' '  ' | cut -c1-900)
+            echo "::error title=xcodebuild::${msg}"
+          done || true
 
   release:
     needs: build
-    runs-on: macos-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
     steps:
-      - name: Download IPA artifact
-        uses: actions/download-artifact@v4
+      - name: Download PocketCode.ipa artifact
+        uses: actions/download-artifact@v8
         with:
           name: PocketCode-ipa
-          path: build/
+          path: dist/
 
-      - name: Create GitHub Release
+      - name: Download PocketCode.tipa artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: PocketCode-tipa
+          path: dist/
+
+      - name: Create GitHub Release and attach IPA + TIPA
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          files: build/PocketCode.ipa
+          files: |
+            dist/PocketCode.ipa
+            dist/PocketCode.tipa
+          fail_on_unmatched_files: true
           draft: false
           prerelease: true

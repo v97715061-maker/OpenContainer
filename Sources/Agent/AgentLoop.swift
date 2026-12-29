@@ -22,7 +22,7 @@ final class AgentLoop {
     private let sandbox: SandboxEngine
 
     /// Максимальное число попыток самокоррекции при ошибке.
-    private let maxCorrectionAttempts = 3
+    private let maxCorrectionAttempts = 5
 
     init(
         llmProvider: LLMProvider,
@@ -60,7 +60,8 @@ final class AgentLoop {
                 let result = try await executeToolCall(toolCall)
 
                 // Если результат содержит ошибку — анализируем её и пробуем исправить.
-                if result.hasPrefix("Ошибка:") || result.hasPrefix("Ошибка выполнения:") || result.hasPrefix("Ошибка компиляции:") {
+                // Все сообщения об ошибках инструментов начинаются с "Ошибка".
+                if result.hasPrefix("Ошибка") {
                     if attempt < maxCorrectionAttempts {
                         currentRequest = """
                         Предыдущая попытка завершилась ошибкой (попытка \(attempt) из \(maxCorrectionAttempts)):
@@ -164,7 +165,7 @@ final class AgentLoop {
             if result.isSuccess {
                 return "Компиляция и выполнение успешены.\nРезультат: \(result.stdout)"
             } else {
-                return "Ошибка компиляции/выполнения: \(result.stderr)"
+                return "Ошибка компиляции: \(result.stderr)"
             }
         }
     }

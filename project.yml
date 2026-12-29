@@ -4,9 +4,13 @@ options:
   bundleIdPrefix: com.example.opencontainer
   deploymentTarget:
     iOS: "16.0"
-  createsIntergroups: false
+  createIntermediateGroups: true
 
 packages: {}
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
 
 targets:
   OpenContainerApp:
@@ -15,27 +19,86 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources/App
+        excludes:
+          - Info.plist
       - path: Sources/Workspace
       - path: Sources/LLM
       - path: Sources/Hub
       - path: Sources/Sandbox
       - path: Sources/Agent
       - path: Sources/UI
-    info:
-      path: Sources/App/Info.plist
     settings:
-      INFOPLIST_FILE: $PROJECT_DIR/Sources/App/Info.plist
-      SWIFT_VERSION: "5.9"
-      CODE_SIGNING_ALLOWED: NO
-      CODE_SIGNING_REQUIRED: NO
+      base:
+        INFOPLIST_FILE: $PROJECT_DIR/Sources/App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.opencontainer
+        PRODUCT_NAME: OpenContainerApp
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
     dependencies: []
+
+  OpenContainerAppTrollStore:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/App
+        excludes:
+          - Info.plist
+      - path: Sources/Workspace
+      - path: Sources/LLM
+      - path: Sources/Hub
+      - path: Sources/Sandbox
+      - path: Sources/Agent
+      - path: Sources/UI
+    settings:
+      base:
+        INFOPLIST_FILE: $PROJECT_DIR/Sources/App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.opencontainer.trollstore
+        PRODUCT_NAME: OpenContainerAppTrollStore
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+    dependencies: []
+
+  OpenContainerAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/OpenContainerAppTests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.opencontainer.tests
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: OpenContainerApp
 
 schemes:
   OpenContainerApp:
     build:
       targets:
         OpenContainerApp: all
+        OpenContainerAppTests: [test]
     run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - OpenContainerAppTests
+    archive:
       config: Release
+
+  OpenContainerAppTrollStore:
+    build:
+      targets:
+        OpenContainerAppTrollStore: all
+    run:
+      config: Debug
     archive:
       config: Release

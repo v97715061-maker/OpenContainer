@@ -21,9 +21,9 @@ final class SandboxEngine {
     init() {
         self.context = JSContext()
 
-        context.exceptionHandler = { _, exception in
-            _ = exception?.toString()
-        }
+        // ВАЖНО: не переопределяем exceptionHandler — стандартный обработчик
+        // JavaScriptCore записывает исключение в context.exception.
+        // С кастомным обработчиком context.exception остаётся nil и ошибки теряются.
 
         // Мост JS -> Swift: глобальная функция log(message).
         // В JavaScriptCore передаётся именно Objective-C block (@convention(block)),

@@ -48,11 +48,11 @@
 
 **Задачи:**
 1. [x] Создать протокол `LLMProvider` в `Sources/LLM/` с методами генерации текста.
-2. [ ] Реализовать `LocalLlamaProvider` (реальные локальные `.gguf` через `llama.cpp` / `LLM.swift`, подключаемый через SPM). Сейчас — заглушка.
-3. [x] Реализовать `OpenAICompatibleProvider` (OpenAI, DeepSeek, OpenRouter и совместимые API).
-4. [x] Создать `AgentLoop` в `Sources/Agent/` с инструментами: `create_file`, `edit_file`, `read_file`, `delete_file`, `list_files`, `run_sandbox`, `analyze_file`, `compile_code`; самокоррекция до 5 попыток.
-5. [ ] Связать выбор провайдера с `SettingsView` / `ChatView` (сейчас чат всегда использует заглушку `LocalLlamaProvider`).
-6. [ ] Подключить `edit_file` в `AgentLoop` (инструмент объявлен, но не обрабатывается в `executeToolCall`).
+2. [x] Реализовать `LocalLlamaProvider` (реальные локальные `.gguf` через `llama.cpp`, SPM-пакет `mattt/llama.swift` 2.9999.0 с XCFramework b9999: device + simulator) — `Sources/LLM/LocalLlamaEngine.swift`.
+3. [x] Реализовать `OpenAICompatibleProvider` (OpenAI, DeepSeek, OpenRouter и совместимые API) с потоковым выводом SSE.
+4. [x] Создать `AgentLoop` в `Sources/Agent/` с инструментами: `create_file`, `edit_file`, `read_file`, `delete_file`, `list_files`, `run_sandbox`, `analyze_file`, `compile_code`; самокоррекция до 5 попыток; поддержка истории диалога и стриминга.
+5. [x] Связать выбор провайдера с `SettingsView` / `ChatView` (`ProviderFactory`: локальная модель или удалённый API, выбор активной модели).
+6. [x] Подключить `edit_file` в `AgentLoop` (инструмент объявлен и обрабатывается в `executeToolCall`).
 
 **Критерии завершения этапа:**
 - Протокол и оба провайдера компилируются;
@@ -66,12 +66,12 @@
 **Цель:** добавить загрузку `.gguf`-моделей с Hugging Face и изолированное выполнение кода.
 
 **Задачи:**
-1. [ ] Создать `Sources/Hub/` для скачивания `.gguf` с Hugging Face, сохранение в `Application Support/Models` с прогрессом и докачкой. Базовое скачивание готово, но прогресс не обновляется во время загрузки, нет resume, путь `Application Support/OpenContainer/Models`.
+1. [x] Создать `Sources/Hub/` для скачивания `.gguf` с Hugging Face, сохранение в `Application Support/Models` с прогрессом (скорость, ETA), паузой/докачкой (resume data), проверкой сигнатуры `GGUF` и очисткой временных файлов при отмене (`URLSessionDownloadTask`).
 2. [x] Создать `Sources/Sandbox/` с `SandboxEngine` (выполнение кода без macOS-only API: без `Foundation.Process`, `system()`, `popen()` — `JavaScriptCore`, результат `ExecutionResult(exitCode: Int, stdout: String, stderr: String)`), с захватом вывода `log(...)` / `console.log(...)`.
-3. [x] Добавить `Sources/Workspace/` для работы с файлами пользователя (`FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)`).
+3. [x] Добавить `Sources/Workspace/` для работы с файлами пользователя (`FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)`) и выбора папки из «Файлов» через security-scoped bookmark (`WorkspaceManager.setRoot`).
 4. [x] В `Info.plist` добавить `UIFileSharingEnabled = true`, `LSSupportsOpeningDocumentsInPlace = true`.
 5. [x] Написать unit-тесты для ключевой логики и добавить тестовый таргет `OpenContainerAppTests` в `project.yml` и схему; тесты запускаются в CI.
-6. [ ] Привести `ModelsListView` в порядок: все секции внутри одного `List`, рабочая кнопка скачивания у предустановленных моделей, отмена с очисткой временного файла.
+6. [x] Привести `ModelsListView` в порядок: секции в `ScrollView`, рабочие кнопки скачивания, отмена с очисткой временного файла, профиль устройства (`DeviceProfile`) с оценкой лимита jetsam (`os_proc_available_memory` + `task_vm_info`) и автоматическая рекомендация модели из каталога (`ModelCatalog`), каталог из 13 `.gguf`-моделей вместо двух заглушек.
 
 **Критерии завершения этапа:**
 - Модели можно скачивать из Hub (с прогрессом);
@@ -90,9 +90,31 @@
 3. [x] Добавить цель `OpenContainerAppTrollStore` в `project.yml` — версия для Troll Store (bundle ID `com.example.opencontainer.trollstore`).
 4. [x] Собрать `PocketCode.tipa`: fakesign бинаря через `ldid -SConfig/TrollStore.entitlements` (`platform-application`, `com.apple.private.security.no-sandbox`, `com.apple.private.security.storage.AppDataContainers`), упаковка `Payload/OpenContainerAppTrollStore.app/...`.
 5. [x] Загружать `.ipa` и `.tipa` в GitHub Artifacts и в GitHub Releases (prerelease) после успешной сборки по тегу.
-6. [ ] Создать стабильный релизный тег (`v1.0.0`) и составить changelog (сейчас публикуется beta `v0.1-beta`).
+6. [x] Создать релизные теги beta-версий и changelog: `v0.1-beta` (артефакты `PocketCode.*`), `v0.1.5-beta` (артефакты `OpenContainer.ipa` / `OpenContainer.tipa`).
 7. [ ] Добавить шаблоны Pull Request и Issue в `.github/`, защиту ветки `main`.
 8. [x] Поддерживать актуальность `PLAN.md` (отмечать выполненные пункты `[x]`, обновлять при изменении `project.yml`).
+
+---
+
+## Этап 6. Linux-окружение, выбор папки, авто-подбор моделей, дизайн и иконка (v0.1.5 beta)
+
+**Цель:** довести приложение до рабочего состояния и закрыть замечания пользователя (нет Linux-окружения, нельзя выбрать папку из «Файлов», не работает загрузка моделей, две жёстко заданные модели вместо подбора под устройство, слабое оформление, нет иконки).
+
+**Задачи:**
+1. [x] Встроенное «Linux-окружение» (`Sources/Linux/`): виртуальный shell `ocsh` поверх рабочей области (без `Process`/`system`/`popen`/QEMU, в рамках `AGENT.md`): `ls/cd/pwd/cat/echo/mkdir/touch/rm/cp/mv/head/tail/wc/grep/find/tree`, пайпы `|`, перенаправления `>`/`>>`, `js`/`node` через `JavaScriptCore`, `uname/whoami/date/env/history/fetch/free/df/models/help/clear`. Экран `TerminalView` с историей, быстрыми командами и тёмной темой.
+2. [x] Выбор папки из «Файлов»: `fileImporter(.folder)` + security-scoped bookmark в `WorkspaceManager`, сброс к `Documents/Workspace`, навигация по подпапкам, редактор файлов (`FileEditorView`), создание/удаление файлов и папок.
+3. [x] Реальное скачивание моделей: каталог `ModelCatalog` (13 моделей от 270 МБ до 4,7 ГБ), `HubManager` на `URLSessionDownloadDelegate` с прогрессом, скоростью, ETA, паузой/докачкой, проверкой `GGUF`-сигнатуры, загрузка по своей ссылке.
+4. [x] Подбор модели под устройство: `DeviceProfile` (RAM, `os_proc_available_memory`, `task_vm_info.phys_footprint`, оценка лимита jetsam, имя устройства) + вердикты «Рекомендуем / Поместится / Рискованно / Мало памяти».
+5. [x] Реальный локальный инференс: SPM-пакет `mattt/llama.swift` 2.9999.0 (XCFramework llama.cpp b9999, device + simulator), `LocalLlamaEngine` (загрузка `.gguf`, chat template, потоковая генерация), чат со стримингом, markdown/кодом и кнопкой остановки.
+6. [x] Профессиональное оформление: единая тема (`Theme`), градиентный фон, карточки, градиентные кнопки, бейджи, 5 вкладок (`Чат`, `Модели`, `Linux`, `Файлы`, `Настройки`).
+7. [x] Иконка приложения: сгенерирован `AppIcon` 1024×1024 (терминал `>_` на индиго-градиенте) в `Sources/App/Assets.xcassets`.
+8. [x] Переименовать артефакты релиза в честь проекта: `OpenContainer.ipa` / `OpenContainer.tipa`, версия `0.1.5` (build 2), тег `v0.1.5-beta`.
+9. [x] Обновить unit-тесты (shell, каталог/профиль устройства, GGUF-сигнатура, парсинг tool-call, AgentLoop с mock-провайдером, markdown) и `project.yml`.
+
+**Критерии завершения этапа:**
+- Приложение собирается в CI (стандартный `.ipa` и TrollStore `.tipa`), тесты зелёные;
+- В релизе `v0.1.5-beta` опубликованы `OpenContainer.ipa` и `OpenContainer.tipa`;
+- Чат отвечает через локальную `llama.cpp`-модель или API, модели скачиваются с прогрессом, папка выбирается из «Файлов», терминал выполняет команды.
 
 **Критерии завершения этапа:**
 - Все тесты проходят на CI;

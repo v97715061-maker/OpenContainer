@@ -6,11 +6,15 @@ options:
     iOS: "16.0"
   createIntermediateGroups: true
 
-packages: {}
+packages:
+  LlamaSwift:
+    url: https://github.com/mattt/llama.swift
+    exactVersion: 2.9999.0
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
 
 targets:
   OpenContainerApp:
@@ -24,6 +28,7 @@ targets:
       - path: Sources/Workspace
       - path: Sources/LLM
       - path: Sources/Hub
+      - path: Sources/Linux
       - path: Sources/Sandbox
       - path: Sources/Agent
       - path: Sources/UI
@@ -37,7 +42,11 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
-    dependencies: []
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: LlamaSwift
+        product: LlamaSwift
 
   OpenContainerAppTrollStore:
     type: application
@@ -50,6 +59,7 @@ targets:
       - path: Sources/Workspace
       - path: Sources/LLM
       - path: Sources/Hub
+      - path: Sources/Linux
       - path: Sources/Sandbox
       - path: Sources/Agent
       - path: Sources/UI
@@ -63,7 +73,11 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
-    dependencies: []
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: LlamaSwift
+        product: LlamaSwift
 
   OpenContainerAppTests:
     type: bundle.unit-test

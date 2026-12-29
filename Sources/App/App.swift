@@ -5,6 +5,7 @@ struct OpenContainerApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(nil)
         }
     }
 }

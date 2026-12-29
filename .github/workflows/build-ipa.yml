@@ -117,7 +117,7 @@ jobs:
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.private.security.no-sandbox"
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "platform-application"
 
-      - name: Package PocketCode.ipa and PocketCode.tipa
+      - name: Package OpenContainer.ipa and OpenContainer.tipa
         run: |
           set -euo pipefail
           STD_APP="$PWD/build/DerivedData/Build/Products/Release-iphoneos/OpenContainerApp.app"
@@ -136,29 +136,29 @@ jobs:
           cp -R "$STD_APP" build/stage-ipa/Payload/
           cp -R "$TROLL_APP" build/stage-tipa/Payload/
 
-          rm -f build/PocketCode.ipa build/PocketCode.tipa
-          (cd build/stage-ipa && zip -qry ../PocketCode.ipa Payload)
-          (cd build/stage-tipa && zip -qry ../PocketCode.tipa Payload)
+          rm -f build/OpenContainer.ipa build/OpenContainer.tipa
+          (cd build/stage-ipa && zip -qry ../OpenContainer.ipa Payload)
+          (cd build/stage-tipa && zip -qry ../OpenContainer.tipa Payload)
 
-          echo "=== PocketCode.ipa ==="
-          unzip -l build/PocketCode.ipa | grep -E "Payload/OpenContainerApp\.app/(Info\.plist|OpenContainerApp)$"
-          echo "=== PocketCode.tipa ==="
-          unzip -l build/PocketCode.tipa | grep -E "Payload/OpenContainerAppTrollStore\.app/(Info\.plist|OpenContainerAppTrollStore)$"
-          ls -lh build/PocketCode.ipa build/PocketCode.tipa
+          echo "=== OpenContainer.ipa ==="
+          unzip -l build/OpenContainer.ipa | grep -E "Payload/OpenContainerApp\.app/(Info\.plist|OpenContainerApp)$"
+          echo "=== OpenContainer.tipa ==="
+          unzip -l build/OpenContainer.tipa | grep -E "Payload/OpenContainerAppTrollStore\.app/(Info\.plist|OpenContainerAppTrollStore)$"
+          ls -lh build/OpenContainer.ipa build/OpenContainer.tipa
 
-      - name: Upload PocketCode.ipa artifact
+      - name: Upload OpenContainer.ipa artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PocketCode-ipa
-          path: build/PocketCode.ipa
+          name: OpenContainer-ipa
+          path: build/OpenContainer.ipa
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload PocketCode.tipa artifact
+      - name: Upload OpenContainer.tipa artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PocketCode-tipa
-          path: build/PocketCode.tipa
+          name: OpenContainer-tipa
+          path: build/OpenContainer.tipa
           if-no-files-found: error
           retention-days: 14
 
@@ -194,16 +194,16 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download PocketCode.ipa artifact
+      - name: Download OpenContainer.ipa artifact
         uses: actions/download-artifact@v8
         with:
-          name: PocketCode-ipa
+          name: OpenContainer-ipa
           path: dist/
 
-      - name: Download PocketCode.tipa artifact
+      - name: Download OpenContainer.tipa artifact
         uses: actions/download-artifact@v8
         with:
-          name: PocketCode-tipa
+          name: OpenContainer-tipa
           path: dist/
 
       - name: Create GitHub Release and attach IPA + TIPA
@@ -213,8 +213,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
           files: |
-            dist/PocketCode.ipa
-            dist/PocketCode.tipa
+            dist/OpenContainer.ipa
+            dist/OpenContainer.tipa
           fail_on_unmatched_files: true
           draft: false
           prerelease: true

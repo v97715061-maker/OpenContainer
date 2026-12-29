@@ -7,6 +7,13 @@ final class OpenContainerAppTests: XCTestCase {
         XCTAssertNotNil(urls)
     }
 
+    func testWorkspaceResolvePreventsEscapingRoot() {
+        let url = WorkspaceManager.resolve(relativePath: "../../etc/passwd")
+        let rootPath = WorkspaceManager.currentRoot.standardizedFileURL.path
+        XCTAssertTrue(url.standardizedFileURL.path.hasPrefix(rootPath))
+        XCTAssertTrue(url.lastPathComponent == "passwd")
+    }
+
     func testLLMProviderLocalFlag() {
         let local = LocalLlamaProvider(name: "test", modelURL: URL(fileURLWithPath: "/tmp/test.gguf"))
         XCTAssertTrue(local.isLocal)
@@ -48,15 +55,11 @@ final class OpenContainerAppTests: XCTestCase {
     }
 
     func testAgentLoopAnalyzeFile() throws {
-        // Создаём тестовый файл
-        let filename = "test_analyze.txt"
+        let filename = "test_analyze_\(UUID().uuidString).txt"
         try WorkspaceManager.writeFile(named: filename, content: "строка 1\nстрока 2 с TODO маркером\n")
-
-        let agent = AgentLoop(llmProvider: LocalLlamaProvider(name: "test", modelURL: URL(fileURLWithPath: "/tmp/test.gguf")))
-        // Непосредственный вызов приватного метода невозможен, проверяем через WorkspaceManager
-        let content = try WorkspaceManager.readFile(at: WorkspaceManager.documentsDirectory.appendingPathComponent(filename))
+        let url = WorkspaceManager.resolve(relativePath: filename)
+        let content = try WorkspaceManager.readFile(at: url)
         XCTAssertTrue(content.contains("TODO"))
-
-        try WorkspaceManager.deleteFile(at: WorkspaceManager.documentsDirectory.appendingPathComponent(filename))
+        try WorkspaceManager.deleteFile(at: url)
     }
 }

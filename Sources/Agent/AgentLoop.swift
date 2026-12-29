@@ -100,6 +100,22 @@ final class AgentLoop {
                 return "Ошибка создания файла: \(error.localizedDescription)"
             }
 
+        case .editFile:
+            guard let filename = call.arguments["filename"],
+                  let content = call.arguments["content"] else {
+                return "Ошибка: не указан filename или content"
+            }
+            let url = workspace.documentsDirectory.appendingPathComponent(filename)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                return "Ошибка: файл \(filename) не существует (используйте create_file)"
+            }
+            do {
+                try workspace.writeFile(named: filename, content: content)
+                return "Файл \(filename) обновлён."
+            } catch {
+                return "Ошибка изменения файла: \(error.localizedDescription)"
+            }
+
         case .readFile:
             guard let filename = call.arguments["filename"] else {
                 return "Ошибка: не указан filename"

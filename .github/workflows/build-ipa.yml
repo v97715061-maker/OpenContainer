@@ -111,11 +111,14 @@ jobs:
             echo "ERROR: TrollStore .app not found at $APP"
             exit 1
           fi
+          # Сначала подписываем вложенный framework, затем основное приложение с entitlements.
+          codesign --force --sign - "$APP/Frameworks/llama.framework"
           ldid -S"$PWD/Config/TrollStore.entitlements" "$APP/OpenContainerAppTrollStore"
           echo "=== Embedded entitlements ==="
           ldid -e "$APP/OpenContainerAppTrollStore"
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.private.security.no-sandbox"
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "platform-application"
+          codesign -dv "$APP/Frameworks/llama.framework" 2>&1 | grep -E "Identifier|Signature"
 
       - name: Package OpenContainer.ipa and OpenContainer.tipa
         run: |
@@ -130,6 +133,14 @@ jobs:
             echo "ERROR: TrollStore .app not found at $TROLL_APP"
             exit 1
           fi
+
+          # Ad-hoc подпись стандартной сборки (framework + приложение), чтобы
+          # Feather/AltStore/Sideloadly корректно переподписывали IPA своим сертификатом.
+          echo "=== Ad-hoc signing standard app ==="
+          codesign --force --sign - "$STD_APP/Frameworks/llama.framework"
+          codesign --force --sign - "$STD_APP"
+          codesign --verify --deep --strict --verbose=2 "$STD_APP"
+          codesign -dv "$STD_APP" 2>&1 | grep -E "Identifier|Signature|TeamIdentifier" || true
 
           rm -rf build/stage-ipa build/stage-tipa
           mkdir -p build/stage-ipa/Payload build/stage-tipa/Payload

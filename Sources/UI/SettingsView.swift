@@ -57,7 +57,7 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            PillBadge(text: "v0.1.5 beta", color: Theme.violet)
+            PillBadge(text: "v0.1.6 beta", color: Theme.violet)
         }
         .card()
     }
@@ -218,7 +218,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "О приложении", systemImage: "info.circle.fill", tint: Theme.violet)
-            InfoRow(title: "Версия", value: "0.1.5 beta (build 2)")
+            InfoRow(title: "Версия", value: "0.1.6 beta (build 3)")
             InfoRow(title: "Движок LLM", value: "llama.cpp · Metal/CPU")
             InfoRow(title: "Терминал", value: "встроенный ocsh (JavaScriptCore)")
             InfoRow(title: "Сборка", value: "без кодсайна · CI")

@@ -211,6 +211,29 @@ final class NewFeaturesTests: XCTestCase {
         XCTAssertTrue(result.text.contains("Проверено через среду"))
     }
 
+    func testParseToolCallRepairsTrailingCommaAndInvalidEscape() {
+        let text = #"{"tool":"create_file","arguments":{"filename":"re.txt","content":"\d+",},}"#
+        let call = AgentLoop.parseToolCall(text)
+        XCTAssertEqual(call?.tool, .createFile)
+        XCTAssertEqual(call?.arguments["filename"], "re.txt")
+        XCTAssertEqual(call?.arguments["content"], #"\d+"#)
+    }
+
+    func testAgentRetriesMalformedToolCallInsteadOfReturningIt() async throws {
+        let filename = "agent_retry_\(UUID().uuidString).txt"
+        let url = WorkspaceManager.resolve(relativePath: filename)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let broken = "{\"tool\":\"create_file\",\"arguments\": BROKEN}"
+        let toolJSON = "{\"tool\":\"create_file\",\"arguments\":{\"filename\":\"\(filename)\",\"content\":\"ok\"}}"
+        let provider = MockProvider(responses: [broken, toolJSON, "Готово!"])
+        let agent = AgentLoop(llmProvider: provider)
+        let result = try await agent.handleRequest(messages: [.user("создай файл")], onToken: nil, onEvent: nil)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(result.text.contains("Готово!"))
+        XCTAssertEqual(provider.calls.count, 3)
+    }
+
     func testMarkdownSegmentsParseCodeBlocks() {
         let segments = MessageSegment.parse("Привет:\n```js\nconsole.log(1)\n```\nГотово")
         XCTAssertEqual(segments.count, 3)

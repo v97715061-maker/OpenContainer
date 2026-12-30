@@ -5,8 +5,8 @@ extension LinuxShell {
     NAME="OpenContainer Linux"
     ID=opencontainer
     ID_LIKE=linux
-    VERSION_ID="0.1.7"
-    PRETTY_NAME="OpenContainer Linux 0.1.7 (sandbox)"
+    VERSION_ID="0.1.8"
+    PRETTY_NAME="OpenContainer Linux 0.1.8 (sandbox)"
     HOME_URL="https://github.com/v97715061-maker/OpenContainer"
     """
 
@@ -335,7 +335,7 @@ extension LinuxShell {
             art,
             "\(user)@\(host)",
             "----------------------",
-            "OS:        OpenContainer Linux 0.1.7 (sandbox)",
+            "OS:        OpenContainer Linux 0.1.8 (sandbox)",
             "Host:      \(profile.deviceName) (\(profile.deviceIdentifier))",
             "Kernel:    aarch64 6.1.0-opencontainer",
             "Shell:     ocsh (встроенный, без Process/QEMU)",

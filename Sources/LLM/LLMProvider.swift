@@ -104,7 +104,7 @@ struct LocalLlamaProvider: LLMProvider {
     let maxTokens: Int
     var isLocal: Bool { true }
 
-    init(name: String, modelURL: URL, cancellation: CancellationFlag? = nil, maxTokens: Int = 1024) {
+    init(name: String, modelURL: URL, cancellation: CancellationFlag? = nil, maxTokens: Int = 1536) {
         self.name = name
         self.modelURL = modelURL
         self.cancellation = cancellation

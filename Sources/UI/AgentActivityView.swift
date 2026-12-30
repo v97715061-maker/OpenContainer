@@ -151,8 +151,18 @@ struct BenchmarkBar: View {
     let stats: GenerationStats
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "speedometer")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(Theme.indigo)
+                Text("БЕНЧМАРК")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundColor(.secondary)
+                    .tracking(0.5)
+                Spacer(minLength: 2)
+            }
+            HStack(spacing: 12) {
                 Label(String(format: "%.2f с", stats.duration), systemImage: "timer")
                 Label(String(format: "%.1f ток/с", stats.tokensPerSecond), systemImage: "bolt.fill")
                     .foregroundColor(Theme.indigo)
@@ -163,10 +173,14 @@ struct BenchmarkBar: View {
                 .foregroundColor(.secondary)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color(.tertiarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Theme.indigo.opacity(0.16), lineWidth: 1)
+                )
         )
     }
 

@@ -65,30 +65,6 @@ final class AgentLoop {
     /// Максимальное число шагов (вызовов LLM) в одном запросе.
     private let maxSteps = 8
 
-    static let systemPrompt = """
-    Ты — ИИ-ассистент внутри приложения OpenContainer на iPhone. Отвечай по делу, на языке пользователя.
-    У тебя есть инструменты для работы с файлами в рабочей области пользователя и встроенной средой.
-    Если пользователь просит создать, изменить, прочитать, удалить файл, показать список файлов,
-    проанализировать файл или выполнить/проверить код — верни ТОЛЬКО один JSON-объект без пояснений и без markdown:
-    {"tool":"create_file","arguments":{"filename":"...","content":"..."}}
-    {"tool":"edit_file","arguments":{"filename":"...","content":"..."}}
-    {"tool":"read_file","arguments":{"filename":"..."}}
-    {"tool":"delete_file","arguments":{"filename":"..."}}
-    {"tool":"list_files","arguments":{}}
-    {"tool":"run_sandbox","arguments":{"code":"..."}}
-    {"tool":"analyze_file","arguments":{"filename":"..."}}
-    {"tool":"compile_code","arguments":{"code":"..."}}
-    {"tool":"run_terminal","arguments":{"command":"ls -la"}}
-    Правила:
-    - В JSON обязательно экранируй переводы строк как \\n и кавычки как \\". JSON должен быть завершён.
-    - run_sandbox и compile_code выполняют ТОЛЬКО JavaScript (движок JavaScriptCore), не Python и не Swift.
-    - run_terminal выполняет команды встроенного shell (ls, cat, mkdir, rm, cp, mv, echo, grep, js, node и т.п.); рабочая папка — корень рабочей области.
-    - Создавай файлы через create_file (например, script.py можно создать как текст, но выполнить Python нельзя).
-    - После результата инструмента: если нужно ещё действие — вызови следующий инструмент JSON-ом, иначе дай короткий итоговый ответ пользователю.
-    - Не выдумывай содержимое файлов: сначала прочитай их через read_file или list_files.
-    В остальных случаях отвечай обычным текстом (можно использовать markdown).
-    """
-
     init(
         llmProvider: LLMProvider,
         workspace: WorkspaceManager.Type = WorkspaceManager.self,
@@ -115,8 +91,8 @@ final class AgentLoop {
         onToken: ((String) -> Void)?,
         onEvent: ((AgentEvent) -> Void)?
     ) async throws -> AgentResult {
-        var conversation: [LLMMessage] = [.system(Self.systemPrompt)]
-        conversation.append(contentsOf: messages.suffix(16))
+        var conversation = Self.prepareConversation(from: messages)
+        let lastUserRequest = messages.last(where: { $0.role == "user" })?.content ?? ""
 
         var events: [AgentEvent] = []
         var changes: [FileChange] = []
@@ -157,6 +133,36 @@ final class AgentLoop {
 
             let calls = Self.parseToolCalls(trimmed)
             if calls.isEmpty {
+                if step < maxSteps, Self.looksLikeMalformedToolCall(trimmed) {
+                    lastError = "Не удалось разобрать JSON инструмента"
+                    conversation.append(.assistant(response))
+                    conversation.append(.user("""
+                    Твой предыдущий ответ похож на вызов инструмента, но это невалидный JSON.
+                    Верни ТОЛЬКО один корректный JSON-объект, например:
+                    {"tool":"create_file","arguments":{"filename":"hello.txt","content":"Привет"}}
+                    Переводы строк внутри строк экранируй как \\n, кавычки как \\". Без пояснений и markdown.
+                    """))
+                    continue
+                }
+                // Маленькая модель иногда отвечает кодом в markdown вместо JSON —
+                // создаём файл сами, чтобы агент действительно выполнил просьбу.
+                if step < maxSteps,
+                   let fallback = AgentFallback.toolCall(
+                       forUserRequest: lastUserRequest,
+                       assistantResponse: trimmed,
+                       alreadyActed: !events.isEmpty
+                   ) {
+                    let execution = executor.execute(fallback)
+                    events.append(execution.event)
+                    if let change = execution.change { changes.append(change) }
+                    onEvent?(execution.event)
+                    conversation.append(.assistant(response))
+                    conversation.append(.user("""
+                    Инструмент выполнен автоматически: [\(fallback.tool.rawValue)] \(execution.result)
+                    Дай краткий итоговый ответ пользователю, не повторяй код и JSON.
+                    """))
+                    continue
+                }
                 finalText = Self.composeFinalText(trimmed, events: events, changes: changes)
                 break
             }
@@ -168,7 +174,10 @@ final class AgentLoop {
                 events.append(execution.event)
                 if let change = execution.change { changes.append(change) }
                 onEvent?(execution.event)
-                toolResults.append("[\(call.tool.rawValue)] \(execution.result)")
+                let forModel = execution.result.count > 3500
+                    ? String(execution.result.prefix(3500)) + "\n…(вывод обрезан)"
+                    : execution.result
+                toolResults.append("[\(call.tool.rawValue)] \(forModel)")
                 if execution.result.hasPrefix("Ошибка") {
                     lastError = execution.result
                 }
@@ -200,6 +209,35 @@ final class AgentLoop {
     /// Разбор всех вызовов инструментов в ответе.
     static func parseToolCalls(_ text: String) -> [ToolCall] {
         AgentToolParser.parseToolCalls(text)
+    }
+
+    /// Ответ похож на вызов инструмента, но JSON не разобрался — нужно попросить модель исправить.
+    static func looksLikeMalformedToolCall(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let hasToolKey = lower.contains("\"tool\"") || lower.contains("\"name\"")
+            || lower.contains("<tool_call>") || lower.contains("\"function\"")
+        guard hasToolKey else { return false }
+        let hasKnownTool = AgentTool.allCases.contains { lower.contains("\"\($0.rawValue)\"") }
+            || lower.contains("write_file") || lower.contains("read_file") || lower.contains("run_shell")
+        return hasKnownTool
+    }
+
+    /// Оставляет system-промпт и последние сообщения в разумном бюджете символов,
+    /// чтобы модель не теряла инструкции из-за переполнения контекста.
+    private static func prepareConversation(from messages: [LLMMessage]) -> [LLMMessage] {
+        var result: [LLMMessage] = [.system(AgentPrompt.text)]
+        let recent = Array(messages.suffix(12))
+        var budget = 5000
+        var kept: [LLMMessage] = []
+        for message in recent.reversed() {
+            let limit = message.role == "assistant" ? 2500 : 5000
+            let content = String(message.content.prefix(limit))
+            if !kept.isEmpty && content.count > budget { break }
+            kept.append(LLMMessage(role: message.role, content: content))
+            budget -= content.count
+        }
+        result.append(contentsOf: kept.reversed())
+        return result
     }
 
     /// Добавляет к ответу модели итоговый отчёт: что сделано и какие файлы изменились.

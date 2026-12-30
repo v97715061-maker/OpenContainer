@@ -91,6 +91,7 @@ final class ChatViewModel: ObservableObject {
 
         let flag = CancellationFlag()
         cancellation = flag
+        let startedAt = Date()
 
         var streamContinuation: AsyncStream<String>.Continuation!
         let tokenStream = AsyncStream<String> { continuation in
@@ -121,20 +122,20 @@ final class ChatViewModel: ObservableObject {
                 )
                 streamContinuation.finish()
                 await consumer.value
-                self.finish(id: assistantID, finalText: result.text, errorMessage: nil, result: result)
+                self.finish(id: assistantID, finalText: result.text, errorMessage: nil, result: result, startedAt: startedAt)
             } catch is CancellationError {
                 streamContinuation.finish()
                 await consumer.value
-                self.finish(id: assistantID, finalText: nil, errorMessage: nil)
+                self.finish(id: assistantID, finalText: nil, errorMessage: nil, startedAt: startedAt)
             } catch LlamaEngineError.cancelled {
                 streamContinuation.finish()
                 await consumer.value
-                self.finish(id: assistantID, finalText: nil, errorMessage: nil)
+                self.finish(id: assistantID, finalText: nil, errorMessage: nil, startedAt: startedAt)
             } catch {
                 streamContinuation.finish()
                 await consumer.value
                 let message = flag.isCancelled ? nil : error.localizedDescription
-                self.finish(id: assistantID, finalText: nil, errorMessage: message)
+                self.finish(id: assistantID, finalText: nil, errorMessage: message, startedAt: startedAt)
             }
         }
     }
@@ -167,7 +168,13 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    private func finish(id: UUID, finalText: String?, errorMessage: String?, result: AgentResult? = nil) {
+    private func finish(
+        id: UUID,
+        finalText: String?,
+        errorMessage: String?,
+        result: AgentResult? = nil,
+        startedAt: Date? = nil
+    ) {
         if let index = messages.firstIndex(where: { $0.id == id }) {
             if let finalText, !finalText.isEmpty {
                 messages[index].content = finalText
@@ -175,7 +182,17 @@ final class ChatViewModel: ObservableObject {
             if let result {
                 messages[index].events = result.events
                 messages[index].changes = result.changes
-                messages[index].stats = result.stats
+                messages[index].stats = Self.ensureStats(
+                    result.stats,
+                    text: messages[index].content,
+                    startedAt: startedAt
+                )
+            } else if let startedAt {
+                messages[index].stats = Self.ensureStats(
+                    GenerationStats(),
+                    text: messages[index].content,
+                    startedAt: startedAt
+                )
             }
             messages[index].isStreaming = false
             if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -188,5 +205,27 @@ final class ChatViewModel: ObservableObject {
         isGenerating = false
         generationTask = nil
         cancellation = nil
+    }
+
+    /// Гарантирует, что бенчмарк будет показан даже если провайдер не прислал статистику.
+    private static func ensureStats(
+        _ stats: GenerationStats,
+        text: String,
+        startedAt: Date?
+    ) -> GenerationStats {
+        var result = stats
+        if result.duration <= 0, let startedAt {
+            result.duration = Date().timeIntervalSince(startedAt)
+        }
+        if result.generationDuration <= 0 {
+            result.generationDuration = max(result.duration, 0.01)
+        }
+        if result.completionTokens <= 0 {
+            result.completionTokens = max(1, text.count / 4)
+        }
+        if result.duration <= 0 {
+            result.duration = result.generationDuration
+        }
+        return result
     }
 }

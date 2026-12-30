@@ -69,16 +69,14 @@ enum AgentToolParser {
     // MARK: - Разбор одного объекта
 
     private static func parseObject(_ raw: String) -> ToolCall? {
-        let prepared = sanitizeControlCharacters(in: raw)
-        var dictionary = decodeDictionary(prepared)
-        if dictionary == nil {
-            dictionary = decodeDictionary(repairTruncatedJSON(prepared))
+        guard let object = AgentJSONRepair.decodeDictionary(raw) ?? AgentLooseJSON.object(from: raw) else {
+            return nil
         }
-        guard let object = dictionary else { return nil }
 
+        let functionObject = object["function"] as? [String: Any]
         let toolName = (object["tool"] as? String)
             ?? (object["name"] as? String)
-            ?? ((object["function"] as? [String: Any])?["name"] as? String)
+            ?? (functionObject?["name"] as? String)
         guard let toolName, let tool = normalizeToolName(toolName) else { return nil }
 
         var rawArguments: [String: Any] = [:]
@@ -88,11 +86,17 @@ enum AgentToolParser {
             rawArguments = args
         } else if let args = object["parameters"] as? [String: Any] {
             rawArguments = args
+        } else if let args = object["input"] as? [String: Any] {
+            rawArguments = args
         } else if let argsString = object["arguments"] as? String,
-                  let data = argsString.data(using: .utf8),
-                  let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                  let parsed = AgentJSONRepair.decodeDictionary(argsString) {
             rawArguments = parsed
-        } else {
+        } else if let fnArgs = functionObject?["arguments"] as? [String: Any] {
+            rawArguments = fnArgs
+        } else if let fnArgs = functionObject?["parameters"] as? [String: Any] {
+            rawArguments = fnArgs
+        }
+        if rawArguments.isEmpty {
             // Аргументы могут лежать на верхнем уровне рядом с "tool".
             for (key, value) in object where !["tool", "name", "function"].contains(key) {
                 rawArguments[key] = value
@@ -119,34 +123,33 @@ enum AgentToolParser {
         return ToolCall(tool: tool, arguments: arguments)
     }
 
-    private static func decodeDictionary(_ text: String) -> [String: Any]? {
-        guard let data = text.data(using: .utf8) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
-
     private static func normalizeToolName(_ raw: String) -> AgentTool? {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n\"'`"))
+        let name = trimmed.lowercased()
         if let direct = AgentTool(rawValue: name) { return direct }
         let aliases: [String: AgentTool] = [
             "write_file": .createFile, "writefile": .createFile, "createfile": .createFile,
+            "write_to_file": .createFile, "save_file": .createFile, "create": .createFile,
+            "make_file": .createFile, "generate_file": .createFile,
             "replace_file": .editFile, "editfile": .editFile, "str_replace": .editFile,
             "read": .readFile, "readfile": .readFile, "view_file": .readFile,
             "delete": .deleteFile, "remove_file": .deleteFile, "deletefile": .deleteFile,
             "ls": .listFiles, "list_dir": .listFiles, "listfiles": .listFiles,
             "run_code": .runSandbox, "execute": .runSandbox, "run_javascript": .runSandbox,
+            "js": .runSandbox, "node": .runSandbox,
             "analyze": .analyzeFile, "analyze_file_content": .analyzeFile,
             "compile": .compileCode, "run_terminal_command": .runTerminal,
             "terminal": .runTerminal, "shell": .runTerminal, "bash": .runTerminal,
-            "run_shell": .runTerminal, "exec": .runTerminal
+            "run_shell": .runTerminal, "exec": .runTerminal, "shell_command": .runTerminal
         ]
         return aliases[name]
     }
 
     private static func normalizeArgumentKey(_ raw: String) -> String {
         switch raw.lowercased() {
-        case "path", "file", "file_path", "filepath", "name":
+        case "path", "file", "file_path", "filepath", "file_name", "filename", "name":
             return "filename"
-        case "text", "body", "contents", "file_content", "code_content":
+        case "text", "body", "contents", "file_content", "code_content", "data":
             return "content"
         case "cmd", "command_line":
             return "command"
@@ -157,141 +160,4 @@ enum AgentToolParser {
         }
     }
 
-    // MARK: - Починка JSON
-
-    /// Экранирует невалидные управляющие символы (сырые переводы строк/табы) внутри строк.
-    private static func sanitizeControlCharacters(in text: String) -> String {
-        var result = ""
-        var inString = false
-        var escaped = false
-        for ch in text {
-            if inString {
-                if escaped {
-                    result.append(ch)
-                    escaped = false
-                } else if ch == "\\" {
-                    result.append(ch)
-                    escaped = true
-                } else if ch == "\"" {
-                    result.append(ch)
-                    inString = false
-                } else if ch == "\n" {
-                    result.append("\\n")
-                } else if ch == "\r" {
-                    result.append("\\r")
-                } else if ch == "\t" {
-                    result.append("\\t")
-                } else {
-                    result.append(ch)
-                }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                }
-                result.append(ch)
-            }
-        }
-        return result
-    }
-
-    /// Закрывает незакрытую строку и скобки, убирает висячие запятые/ключи.
-    private static func repairTruncatedJSON(_ text: String) -> String {
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Убираем обрамление ```json ... ```
-        if result.hasPrefix("```") {
-            let lines = result.components(separatedBy: .newlines)
-            result = lines.dropFirst().joined(separator: "\n")
-        }
-        if result.hasSuffix("```") {
-            result = String(result.dropLast(3))
-        }
-        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var state = analyze(result)
-        if state.inString {
-            if state.escaped { result.removeLast() }
-            result.append("\"")
-            state = analyze(result)
-        }
-
-        // Убираем висячие запятые и незавершённые пары "ключ":.
-        var guardCounter = 0
-        while guardCounter < 8, let last = result.last, last == "," || last == ":" || last.isWhitespace {
-            guardCounter += 1
-            if last.isWhitespace {
-                result.removeLast()
-            } else if last == "," {
-                result.removeLast()
-            } else if let separator = lastSeparatorIndex(in: result) {
-                if result[separator] == "{" {
-                    result = String(result[...separator])
-                } else {
-                    result = String(result[..<separator])
-                }
-            } else {
-                result.removeLast()
-            }
-            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-            state = analyze(result)
-            if state.inString {
-                if state.escaped { result.removeLast() }
-                result.append("\"")
-                state = analyze(result)
-            }
-        }
-
-        for opener in state.stack.reversed() {
-            result.append(opener == "{" ? "}" : "]")
-        }
-        return result
-    }
-
-    private static func analyze(_ text: String) -> (inString: Bool, escaped: Bool, stack: [Character]) {
-        var inString = false
-        var escaped = false
-        var stack: [Character] = []
-        for ch in text {
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else if ch == "\"" {
-                inString = true
-            } else if ch == "{" || ch == "[" {
-                stack.append(ch)
-            } else if ch == "}" || ch == "]" {
-                if !stack.isEmpty { stack.removeLast() }
-            }
-        }
-        return (inString, escaped, stack)
-    }
-
-    private static func lastSeparatorIndex(in text: String) -> String.Index? {
-        var inString = false
-        var escaped = false
-        var last: String.Index?
-        var index = text.startIndex
-        while index < text.endIndex {
-            let ch = text[index]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else if ch == "\"" {
-                inString = true
-            } else if ch == "," || ch == "{" {
-                last = index
-            }
-            index = text.index(after: index)
-        }
-        return last
-    }
 }

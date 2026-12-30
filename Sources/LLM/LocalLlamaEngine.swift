@@ -89,7 +89,7 @@ final class LocalLlamaEngine {
 
         let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)))
         var contextParams = llama_context_default_params()
-        contextParams.n_ctx = 2048
+        contextParams.n_ctx = 4096
         contextParams.n_batch = 512
         contextParams.n_ubatch = 512
         contextParams.n_threads = threads

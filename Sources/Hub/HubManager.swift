@@ -89,7 +89,7 @@ final class HubManager: NSObject, ObservableObject {
         active = DownloadProgressInfo(modelID: modelID, fileName: cleanName)
 
         var request = URLRequest(url: url)
-        request.setValue("OpenContainer/0.1.6 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("OpenContainer/0.1.7 (iOS)", forHTTPHeaderField: "User-Agent")
         let downloadTask = session.downloadTask(with: request)
         task = downloadTask
         downloadTask.resume()
@@ -126,7 +126,7 @@ final class HubManager: NSObject, ObservableObject {
             downloadTask.resume()
         } else if let url = pendingRequestURL {
             var request = URLRequest(url: url)
-            request.setValue("OpenContainer/0.1.6 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("OpenContainer/0.1.7 (iOS)", forHTTPHeaderField: "User-Agent")
             let downloadTask = session.downloadTask(with: request)
             task = downloadTask
             downloadTask.resume()

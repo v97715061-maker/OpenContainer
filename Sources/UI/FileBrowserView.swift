@@ -55,8 +55,10 @@ struct FileBrowserView: View {
             }
             reload()
         }
-        .fileImporter(isPresented: $isPickerPresented, allowedContentTypes: [.folder]) { result in
-            handleFolderPick(result)
+        .sheet(isPresented: $isPickerPresented) {
+            FolderPicker(isPresented: $isPickerPresented) { folder in
+                handleFolderPick(folder)
+            }
         }
         .alert("Новый файл", isPresented: $showNewFileAlert) {
             TextField("например, script.js", text: $newFileName)
@@ -346,20 +348,13 @@ struct FileBrowserView: View {
         }
     }
 
-    private func handleFolderPick(_ result: Result<URL, Error>) {
-        switch result {
-        case .success(let folder):
-            if WorkspaceManager.setRoot(folder) {
-                root = folder
-                currentDirectory = folder
-                reload()
-            } else {
-                errorMessage = "Не удалось сохранить доступ к выбранной папке"
-            }
-        case .failure(let error):
-            if (error as NSError).code != NSUserCancelledError {
-                errorMessage = "Не удалось выбрать папку: \(error.localizedDescription)"
-            }
+    private func handleFolderPick(_ folder: URL) {
+        if WorkspaceManager.setRoot(folder) {
+            root = WorkspaceManager.currentRoot
+            currentDirectory = root
+            reload()
+        } else {
+            errorMessage = "Не удалось сохранить доступ к выбранной папке"
         }
     }
 

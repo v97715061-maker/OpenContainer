@@ -65,6 +65,14 @@ struct ChatBubble: View {
                     }
                 )
 
+                if !message.events.isEmpty || message.stats != nil {
+                    AgentActivityView(
+                        events: message.events,
+                        changes: message.changes,
+                        stats: message.stats
+                    )
+                }
+
                 Text(message.date.formatted(.dateTime.hour().minute()))
                     .font(.caption2)
                     .foregroundColor(.secondary.opacity(0.8))

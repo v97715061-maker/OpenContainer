@@ -12,6 +12,9 @@ struct SettingsView: View {
     @State private var profile = DeviceProfile.current()
     @State private var installedModels: [URL] = []
     @State private var showAPIKey = false
+    @State private var isFolderPickerPresented = false
+    @State private var workspaceName = WorkspaceManager.currentRootName
+    @State private var usingCustomFolder = WorkspaceManager.isUsingCustomFolder
 
     var body: some View {
         ZStack {
@@ -36,6 +39,14 @@ struct SettingsView: View {
         .navigationTitle("Настройки")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: refresh)
+        .sheet(isPresented: $isFolderPickerPresented) {
+            FolderPicker(isPresented: $isFolderPickerPresented) { folder in
+                if WorkspaceManager.setRoot(folder) {
+                    workspaceName = WorkspaceManager.currentRootName
+                    usingCustomFolder = WorkspaceManager.isUsingCustomFolder
+                }
+            }
+        }
     }
 
     private var headerCard: some View {
@@ -57,7 +68,7 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            PillBadge(text: "v0.1.6 beta", color: Theme.violet)
+            PillBadge(text: "v0.1.7 beta", color: Theme.violet)
         }
         .card()
     }
@@ -209,7 +220,26 @@ struct SettingsView: View {
             InfoRow(title: "Занято приложением", value: SizeFormat.text(profile.currentFootprint))
             InfoRow(title: "Доступно под модель", value: SizeFormat.text(profile.memoryBudget), valueColor: Theme.mint)
             Divider()
-            InfoRow(title: "Рабочая область", value: WorkspaceManager.currentRootName)
+            InfoRow(title: "Рабочая область", value: workspaceName)
+            HStack(spacing: 10) {
+                Button {
+                    isFolderPickerPresented = true
+                } label: {
+                    Label("Выбрать папку в «Файлах»", systemImage: "folder.badge.plus")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Theme.indigo)
+                }
+                Spacer()
+                if usingCustomFolder {
+                    Button("Сброс") {
+                        WorkspaceManager.resetRoot()
+                        workspaceName = WorkspaceManager.currentRootName
+                        usingCustomFolder = WorkspaceManager.isUsingCustomFolder
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Theme.rose)
+                }
+            }
             InfoRow(title: "Моделей установлено", value: "\(installedModels.count)")
         }
         .card()
@@ -218,7 +248,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "О приложении", systemImage: "info.circle.fill", tint: Theme.violet)
-            InfoRow(title: "Версия", value: "0.1.6 beta (build 3)")
+            InfoRow(title: "Версия", value: "0.1.7 beta (build 4)")
             InfoRow(title: "Движок LLM", value: "llama.cpp · Metal/CPU")
             InfoRow(title: "Терминал", value: "встроенный ocsh (JavaScriptCore)")
             InfoRow(title: "Сборка", value: "без кодсайна · CI")
@@ -244,6 +274,8 @@ struct SettingsView: View {
     private func refresh() {
         profile = DeviceProfile.current()
         installedModels = ModelsDirectory.installedModels()
+        workspaceName = WorkspaceManager.currentRootName
+        usingCustomFolder = WorkspaceManager.isUsingCustomFolder
     }
 }
 

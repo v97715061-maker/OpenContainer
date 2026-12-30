@@ -8,25 +8,53 @@ struct ChatMessage: Identifiable, Equatable {
     var content: String
     let date: Date
     var isStreaming: Bool
+    var events: [AgentEvent]
+    var changes: [FileChange]
+    var stats: GenerationStats?
 
     enum Role: String, CaseIterable {
         case user, assistant, system
     }
 
-    init(id: UUID = UUID(), role: Role, content: String, date: Date = Date(), isStreaming: Bool = false) {
+    init(
+        id: UUID = UUID(),
+        role: Role,
+        content: String,
+        date: Date = Date(),
+        isStreaming: Bool = false,
+        events: [AgentEvent] = [],
+        changes: [FileChange] = [],
+        stats: GenerationStats? = nil
+    ) {
         self.id = id
         self.role = role
         self.content = content
         self.date = date
         self.isStreaming = isStreaming
+        self.events = events
+        self.changes = changes
+        self.stats = stats
     }
 
     static func user(_ content: String) -> ChatMessage {
         ChatMessage(role: .user, content: content)
     }
 
-    static func assistant(_ content: String, streaming: Bool = false) -> ChatMessage {
-        ChatMessage(role: .assistant, content: content, isStreaming: streaming)
+    static func assistant(
+        _ content: String,
+        streaming: Bool = false,
+        events: [AgentEvent] = [],
+        changes: [FileChange] = [],
+        stats: GenerationStats? = nil
+    ) -> ChatMessage {
+        ChatMessage(
+            role: .assistant,
+            content: content,
+            isStreaming: streaming,
+            events: events,
+            changes: changes,
+            stats: stats
+        )
     }
 }
 
@@ -80,12 +108,20 @@ final class ChatViewModel: ObservableObject {
             do {
                 let provider = try ProviderFactory.makeProvider(cancellation: flag)
                 let loop = AgentLoop(llmProvider: provider)
-                let finalText = try await loop.handleRequest(messages: history, onToken: { token in
-                    streamContinuation.yield(token)
-                })
+                let result = try await loop.handleRequest(
+                    messages: history,
+                    onToken: { token in
+                        streamContinuation.yield(token)
+                    },
+                    onEvent: { event in
+                        Task { @MainActor [weak self] in
+                            self?.upsert(event: event, in: assistantID)
+                        }
+                    }
+                )
                 streamContinuation.finish()
                 await consumer.value
-                self.finish(id: assistantID, finalText: finalText, errorMessage: nil)
+                self.finish(id: assistantID, finalText: result.text, errorMessage: nil, result: result)
             } catch is CancellationError {
                 streamContinuation.finish()
                 await consumer.value
@@ -121,10 +157,25 @@ final class ChatViewModel: ObservableObject {
         messages[index].content += token
     }
 
-    private func finish(id: UUID, finalText: String?, errorMessage: String?) {
+    /// Живое добавление события инструмента (пока агент работает).
+    private func upsert(event: AgentEvent, in id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        if let eventIndex = messages[index].events.firstIndex(where: { $0.id == event.id }) {
+            messages[index].events[eventIndex] = event
+        } else {
+            messages[index].events.append(event)
+        }
+    }
+
+    private func finish(id: UUID, finalText: String?, errorMessage: String?, result: AgentResult? = nil) {
         if let index = messages.firstIndex(where: { $0.id == id }) {
             if let finalText, !finalText.isEmpty {
                 messages[index].content = finalText
+            }
+            if let result {
+                messages[index].events = result.events
+                messages[index].changes = result.changes
+                messages[index].stats = result.stats
             }
             messages[index].isStreaming = false
             if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

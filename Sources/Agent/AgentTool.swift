@@ -10,6 +10,22 @@ enum AgentTool: String, CaseIterable, Codable {
     case runSandbox = "run_sandbox"
     case analyzeFile = "analyze_file"
     case compileCode = "compile_code"
+    case runTerminal = "run_terminal"
+
+    /// Понятное пользователю название инструмента.
+    var displayName: String {
+        switch self {
+        case .createFile: return "создание файла"
+        case .editFile: return "изменение файла"
+        case .readFile: return "чтение файла"
+        case .deleteFile: return "удаление файла"
+        case .listFiles: return "список файлов"
+        case .runSandbox: return "JavaScript-песочница"
+        case .analyzeFile: return "анализ файла"
+        case .compileCode: return "проверка кода"
+        case .runTerminal: return "терминал"
+        }
+    }
 }
 
 /// Результат выполнения инструмента.

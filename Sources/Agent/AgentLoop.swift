@@ -1,5 +1,4 @@
 import Foundation
-import JavaScriptCore
 
 /// Ошибки агента.
 enum AgentError: Error, LocalizedError {
@@ -14,22 +13,63 @@ enum AgentError: Error, LocalizedError {
     }
 }
 
-/// Цикл агента: принимает сообщения диалога, вызывает LLM, распознаёт JSON-вызовы
-/// инструментов и выполняет их. При ошибке инструмента агент анализирует её
-/// и пытается исправить вызов (самокоррекция, до 5 попыток).
+/// Пропускает потоковый текст в чат, но скрывает JSON-вызовы инструментов,
+/// чтобы пользователь не видел служебный `{"tool":...}` в пузыре сообщения.
+final class AgentStreamGate {
+    private var buffer = ""
+    private var decided = false
+    private var suppressed = false
+    private let enabled: Bool
+
+    init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    func feed(_ token: String) -> String? {
+        guard enabled else { return nil }
+        if !decided {
+            buffer += token
+            let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let first = trimmed.first else { return nil }
+            decided = true
+            if first == "{" || first == "[" || first == "`" {
+                suppressed = true
+                buffer = ""
+                return nil
+            }
+            let output = buffer
+            buffer = ""
+            return output
+        }
+        return suppressed ? nil : token
+    }
+
+    func flush() -> String? {
+        guard enabled else { return nil }
+        if !decided, !buffer.isEmpty {
+            decided = true
+            let output = buffer
+            buffer = ""
+            return output
+        }
+        return nil
+    }
+}
+
+/// Цикл агента: вызывает LLM, распознаёт JSON-вызовы инструментов, выполняет их,
+/// возвращает результаты модели и собирает итоговый отчёт об изменениях.
 final class AgentLoop {
     private let llmProvider: LLMProvider
-    private let workspace: WorkspaceManager.Type
-    private let sandbox: SandboxEngine
+    private let executor: AgentToolExecutor
 
-    /// Максимальное число попыток самокоррекции при ошибке.
-    private let maxCorrectionAttempts = 5
+    /// Максимальное число шагов (вызовов LLM) в одном запросе.
+    private let maxSteps = 8
 
     static let systemPrompt = """
     Ты — ИИ-ассистент внутри приложения OpenContainer на iPhone. Отвечай по делу, на языке пользователя.
-    У тебя есть инструменты для работы с файлами в рабочей области пользователя.
+    У тебя есть инструменты для работы с файлами в рабочей области пользователя и встроенной средой.
     Если пользователь просит создать, изменить, прочитать, удалить файл, показать список файлов,
-    проанализировать файл или выполнить/проверить код — верни ТОЛЬКО JSON без пояснений и без markdown:
+    проанализировать файл или выполнить/проверить код — верни ТОЛЬКО один JSON-объект без пояснений и без markdown:
     {"tool":"create_file","arguments":{"filename":"...","content":"..."}}
     {"tool":"edit_file","arguments":{"filename":"...","content":"..."}}
     {"tool":"read_file","arguments":{"filename":"..."}}
@@ -38,6 +78,14 @@ final class AgentLoop {
     {"tool":"run_sandbox","arguments":{"code":"..."}}
     {"tool":"analyze_file","arguments":{"filename":"..."}}
     {"tool":"compile_code","arguments":{"code":"..."}}
+    {"tool":"run_terminal","arguments":{"command":"ls -la"}}
+    Правила:
+    - В JSON обязательно экранируй переводы строк как \\n и кавычки как \\". JSON должен быть завершён.
+    - run_sandbox и compile_code выполняют ТОЛЬКО JavaScript (движок JavaScriptCore), не Python и не Swift.
+    - run_terminal выполняет команды встроенного shell (ls, cat, mkdir, rm, cp, mv, echo, grep, js, node и т.п.); рабочая папка — корень рабочей области.
+    - Создавай файлы через create_file (например, script.py можно создать как текст, но выполнить Python нельзя).
+    - После результата инструмента: если нужно ещё действие — вызови следующий инструмент JSON-ом, иначе дай короткий итоговый ответ пользователю.
+    - Не выдумывай содержимое файлов: сначала прочитай их через read_file или list_files.
     В остальных случаях отвечай обычным текстом (можно использовать markdown).
     """
 
@@ -47,8 +95,7 @@ final class AgentLoop {
         sandbox: SandboxEngine = SandboxEngine()
     ) {
         self.llmProvider = llmProvider
-        self.workspace = workspace
-        self.sandbox = sandbox
+        self.executor = AgentToolExecutor(sandbox: sandbox, workspace: workspace)
     }
 
     /// Упрощённая точка входа для одного запроса без истории.
@@ -58,200 +105,141 @@ final class AgentLoop {
 
     /// Основная точка входа: история диалога (без system) + потоковый callback токенов.
     func handleRequest(messages: [LLMMessage], onToken: ((String) -> Void)? = nil) async throws -> String {
+        let result = try await handleRequest(messages: messages, onToken: onToken, onEvent: nil)
+        return result.text
+    }
+
+    /// Полный цикл агента с событиями инструментов, изменениями файлов и статистикой.
+    func handleRequest(
+        messages: [LLMMessage],
+        onToken: ((String) -> Void)?,
+        onEvent: ((AgentEvent) -> Void)?
+    ) async throws -> AgentResult {
         var conversation: [LLMMessage] = [.system(Self.systemPrompt)]
         conversation.append(contentsOf: messages.suffix(16))
 
-        for attempt in 1...maxCorrectionAttempts {
-            let attemptOnToken: ((String) -> Void)? = attempt == 1 ? onToken : nil
-            let response = try await llmProvider.generate(messages: conversation, onToken: attemptOnToken)
+        var events: [AgentEvent] = []
+        var changes: [FileChange] = []
+        var stats = GenerationStats()
+        var finalText = ""
+        var lastError = ""
+
+        for step in 1...maxSteps {
+            let gate = AgentStreamGate(enabled: onToken != nil)
+            let stepStream: ((String) -> Void)? = onToken == nil ? nil : { token in
+                if let visible = gate.feed(token) { onToken?(visible) }
+            }
+            var stepStats = GenerationStats()
+
+            let response: String
+            do {
+                response = try await llmProvider.generate(
+                    messages: conversation,
+                    onToken: stepStream,
+                    onStats: { stepStats = $0 }
+                )
+            } catch {
+                if events.isEmpty { throw error }
+                // Модель упала после выполненных инструментов — отдаём то, что уже сделано.
+                finalText = Self.composeFinalText("", events: events, changes: changes)
+                lastError = error.localizedDescription
+                break
+            }
+            if let tail = gate.flush() { onToken?(tail) }
+            stats = stats + stepStats
+
             let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
-
             if trimmed.isEmpty {
-                throw LLMProviderError.emptyResponse
+                if events.isEmpty { throw LLMProviderError.emptyResponse }
+                finalText = Self.composeFinalText("", events: events, changes: changes)
+                break
             }
 
-            guard let toolCall = Self.parseToolCall(trimmed) else {
-                return trimmed
+            let calls = Self.parseToolCalls(trimmed)
+            if calls.isEmpty {
+                finalText = Self.composeFinalText(trimmed, events: events, changes: changes)
+                break
             }
 
-            let result = try await executeToolCall(toolCall)
-
-            if result.hasPrefix("Ошибка") {
-                if attempt < maxCorrectionAttempts {
-                    conversation.append(.assistant(response))
-                    conversation.append(.user("""
-                    Инструмент вернул ошибку (попытка \(attempt) из \(maxCorrectionAttempts)):
-                    \(result)
-                    Проанализируй причину, исправь параметры и вызови инструмент снова.
-                    Верни только JSON-вызов инструмента либо текстовый ответ, если инструмент не нужен.
-                    """))
-                    continue
+            conversation.append(.assistant(response))
+            var toolResults: [String] = []
+            for call in calls {
+                let execution = executor.execute(call)
+                events.append(execution.event)
+                if let change = execution.change { changes.append(change) }
+                onEvent?(execution.event)
+                toolResults.append("[\(call.tool.rawValue)] \(execution.result)")
+                if execution.result.hasPrefix("Ошибка") {
+                    lastError = execution.result
                 }
-                throw AgentError.maxRetriesExceeded(result)
             }
-            return result
+            let resultsText = toolResults.joined(separator: "\n")
+            conversation.append(.user("""
+            Результат выполнения инструментов:
+            \(resultsText)
+            Если требуется ещё действие — верни только JSON следующего инструмента. Иначе дай краткий итоговый ответ пользователю.
+            """))
+
+            if step == maxSteps {
+                let summary = Self.composeFinalText("", events: events, changes: changes)
+                finalText = lastError.isEmpty ? summary : summary + "\n\nПоследняя ошибка: \(lastError)"
+            }
         }
 
-        throw AgentError.maxRetriesExceeded("Не удалось получить корректный ответ после \(maxCorrectionAttempts) попыток")
+        if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            finalText = Self.composeFinalText("", events: events, changes: changes)
+        }
+        return AgentResult(text: finalText, events: events, changes: changes, stats: stats)
     }
 
-    /// Разбор JSON-вызова инструмента (терпим к markdown-обёртке и нестроковым аргументам).
+    /// Разбор первого JSON-вызова инструмента (совместимость с тестами).
     static func parseToolCall(_ text: String) -> ToolCall? {
-        var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if body.hasPrefix("```") {
-            // Убираем обрамление ```json ... ```
-            let lines = body.components(separatedBy: .newlines)
-            body = lines.dropFirst().dropLast().joined(separator: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let start = body.firstIndex(of: "{"), let end = body.lastIndex(of: "}"), start < end else {
-            return nil
-        }
-        let jsonText = String(body[start...end])
-        guard let data = jsonText.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let toolName = object["tool"] as? String,
-              let tool = AgentTool(rawValue: toolName) else {
-            return nil
-        }
-        var arguments: [String: String] = [:]
-        if let rawArgs = object["arguments"] as? [String: Any] {
-            for (key, value) in rawArgs {
-                if let bool = value as? Bool {
-                    arguments[key] = bool ? "true" : "false"
-                } else if let string = value as? String {
-                    arguments[key] = string
-                } else if let number = value as? NSNumber {
-                    arguments[key] = number.stringValue
+        AgentToolParser.parseToolCalls(text).first
+    }
+
+    /// Разбор всех вызовов инструментов в ответе.
+    static func parseToolCalls(_ text: String) -> [ToolCall] {
+        AgentToolParser.parseToolCalls(text)
+    }
+
+    /// Добавляет к ответу модели итоговый отчёт: что сделано и какие файлы изменились.
+    static func composeFinalText(_ text: String, events: [AgentEvent], changes: [FileChange]) -> String {
+        var parts: [String] = []
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty { parts.append(cleaned) }
+
+        var summaryLines: [String] = []
+        if !changes.isEmpty {
+            summaryLines.append("**Файлы:**")
+            var order: [String] = []
+            var kinds: [String: FileChangeKind] = [:]
+            for change in changes {
+                if kinds[change.path] == nil { order.append(change.path) }
+                kinds[change.path] = change.kind
+            }
+            for path in order {
+                guard let kind = kinds[path] else { continue }
+                let icon: String
+                switch kind {
+                case .created: icon = "＋"
+                case .modified: icon = "✎"
+                case .deleted: icon = "✕"
                 }
+                summaryLines.append("- \(icon) `\(path)` — \(kind.title)")
             }
         }
-        return ToolCall(tool: tool, arguments: arguments)
-    }
-
-    private func executeToolCall(_ call: ToolCall) async throws -> String {
-        switch call.tool {
-        case .createFile:
-            guard let filename = call.arguments["filename"], let content = call.arguments["content"] else {
-                return "Ошибка: не указан filename или content"
+        let envEvents = events.filter { $0.isTerminal }
+        if !envEvents.isEmpty {
+            let described = envEvents.map { event -> String in
+                let status = event.status == .success ? "успешно" : "ошибка"
+                return "\(event.tool.displayName) (\(status))"
             }
-            do {
-                try workspace.writeFile(named: filename, content: content)
-                return "Файл \(filename) создан."
-            } catch {
-                return "Ошибка создания файла: \(error.localizedDescription)"
-            }
-
-        case .editFile:
-            guard let filename = call.arguments["filename"], let content = call.arguments["content"] else {
-                return "Ошибка: не указан filename или content"
-            }
-            let url = workspace.resolve(relativePath: filename)
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                return "Ошибка: файл \(filename) не существует (используйте create_file)"
-            }
-            do {
-                try workspace.writeFile(at: url, content: content)
-                return "Файл \(filename) обновлён."
-            } catch {
-                return "Ошибка изменения файла: \(error.localizedDescription)"
-            }
-
-        case .readFile:
-            guard let filename = call.arguments["filename"] else {
-                return "Ошибка: не указан filename"
-            }
-            let url = workspace.resolve(relativePath: filename)
-            do {
-                let content = try workspace.readFile(at: url)
-                return "Содержимое \(filename):\n\(content)"
-            } catch {
-                return "Ошибка чтения файла: \(error.localizedDescription)"
-            }
-
-        case .analyzeFile:
-            guard let filename = call.arguments["filename"] else {
-                return "Ошибка: не указан filename"
-            }
-            let url = workspace.resolve(relativePath: filename)
-            do {
-                let content = try workspace.readFile(at: url)
-                return analyzeFileContent(filename: filename, content: content)
-            } catch {
-                return "Ошибка анализа файла: \(error.localizedDescription)"
-            }
-
-        case .listFiles:
-            do {
-                let files = try workspace.listFilesRecursive()
-                return files.isEmpty ? "Рабочая область пуста." : files.joined(separator: "\n")
-            } catch {
-                return "Ошибка списка файлов: \(error.localizedDescription)"
-            }
-
-        case .deleteFile:
-            guard let filename = call.arguments["filename"] else {
-                return "Ошибка: не указан filename"
-            }
-            let url = workspace.resolve(relativePath: filename)
-            do {
-                try workspace.deleteFile(at: url)
-                return "Файл \(filename) удалён."
-            } catch {
-                return "Ошибка удаления файла: \(error.localizedDescription)"
-            }
-
-        case .runSandbox:
-            guard let code = call.arguments["code"] else {
-                return "Ошибка: не указан код"
-            }
-            let result = sandbox.run(code: code)
-            if result.isSuccess {
-                return "Результат: \(result.stdout)"
-            }
-            return "Ошибка выполнения: \(result.stderr)"
-
-        case .compileCode:
-            guard let code = call.arguments["code"] else {
-                return "Ошибка: не указан код"
-            }
-            let result = sandbox.compileAndRun(code: code)
-            if result.isSuccess {
-                return "Компиляция и выполнение успешны.\nРезультат: \(result.stdout)"
-            }
-            return "Ошибка компиляции: \(result.stderr)"
+            summaryLines.append("**Проверено через среду:** " + described.joined(separator: ", "))
         }
-    }
-
-    /// Анализ содержимого файла: не просто чтение, а структурный разбор.
-    private func analyzeFileContent(filename: String, content: String) -> String {
-        let lines = content.components(separatedBy: .newlines)
-        let nonEmptyLines = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let maxLineLength = lines.map { $0.count }.max() ?? 0
-        let longestLine = lines.enumerated().max(by: { $0.element.count < $1.element.count })?.element ?? ""
-
-        var issues: [String] = []
-        if content.isEmpty { issues.append("Файл пустой.") }
-        if nonEmptyLines.count > 500 {
-            issues.append("Файл большой (\(nonEmptyLines.count) строк) — рекомендуется разбить на модули.")
+        if !summaryLines.isEmpty {
+            if !parts.isEmpty { parts.append("") }
+            parts.append(summaryLines.joined(separator: "\n"))
         }
-        if maxLineLength > 120 {
-            issues.append("Слишком длинная строка (\(maxLineLength) символов): «\(longestLine.prefix(80))…»")
-        }
-        for (index, line) in lines.enumerated() where line.contains("TODO") || line.contains("FIXME") || line.contains("XXX") {
-            let marker = line.contains("TODO") ? "TODO" : (line.contains("FIXME") ? "FIXME" : "XXX")
-            issues.append("Строка \(index + 1): найден маркер \(marker)")
-        }
-
-        var report = "Анализ файла \(filename):\n"
-        report += "- Строк всего: \(lines.count)\n"
-        report += "- Непустых строк: \(nonEmptyLines.count)\n"
-        report += "- Максимальная длина строки: \(maxLineLength)\n"
-        if issues.isEmpty {
-            report += "- Проблем не выявлено."
-        } else {
-            report += "- Выявленные проблемы:\n" + issues.map { "  • \($0)" }.joined(separator: "\n")
-        }
-        return report
+        return parts.joined(separator: "\n")
     }
 }

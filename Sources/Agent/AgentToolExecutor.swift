@@ -1,0 +1,288 @@
+import Foundation
+
+/// Результат выполнения одного инструмента агентом.
+struct ToolExecution {
+    let result: String
+    let event: AgentEvent
+    let change: FileChange?
+}
+
+/// Исполнение инструментов агента: файлы рабочей области, JavaScript-песочница
+/// и встроенный Linux-терминал (`ocsh`). Не использует `Process`/`system`/`popen`.
+final class AgentToolExecutor {
+    private let sandbox: SandboxEngine
+    private let shell: LinuxShell
+    private let workspace: WorkspaceManager.Type
+
+    init(
+        sandbox: SandboxEngine = SandboxEngine(),
+        shell: LinuxShell = LinuxShell(),
+        workspace: WorkspaceManager.Type = WorkspaceManager.self
+    ) {
+        self.sandbox = sandbox
+        self.shell = shell
+        self.workspace = workspace
+    }
+
+    func execute(_ call: ToolCall) -> ToolExecution {
+        switch call.tool {
+        case .createFile: return createFile(call)
+        case .editFile: return editFile(call)
+        case .readFile: return readFile(call)
+        case .analyzeFile: return analyzeFile(call)
+        case .listFiles: return listFiles(call)
+        case .deleteFile: return deleteFile(call)
+        case .runSandbox: return runSandbox(call)
+        case .compileCode: return compileCode(call)
+        case .runTerminal: return runTerminal(call)
+        }
+    }
+
+    // MARK: - Файлы
+
+    private func createFile(_ call: ToolCall) -> ToolExecution {
+        guard let filename = call.arguments["filename"] else {
+            return fail(call, title: "Создать файл", detail: "", result: "Ошибка: не указан filename")
+        }
+        guard let content = call.arguments["content"] else {
+            return fail(call, title: "Создать \(displayPath(filename))", detail: "", result: "Ошибка: не указан content")
+        }
+        let url = workspace.resolve(relativePath: filename)
+        let existed = FileManager.default.fileExists(atPath: url.path)
+        do {
+            try workspace.writeFile(at: url, content: content)
+            let path = displayPath(filename)
+            let kind: FileChangeKind = existed ? .modified : .created
+            let message = existed ? "Файл \(filename) обновлён." : "Файл \(filename) создан."
+            return ToolExecution(
+                result: message,
+                event: AgentEvent(
+                    tool: call.tool,
+                    title: existed ? "Изменить \(path)" : "Создать \(path)",
+                    detail: path,
+                    output: message,
+                    status: .success,
+                    isTerminal: false
+                ),
+                change: FileChange(path: path, kind: kind)
+            )
+        } catch {
+            return fail(call, title: "Создать \(displayPath(filename))", detail: "", result: "Ошибка создания файла: \(error.localizedDescription)")
+        }
+    }
+
+    private func editFile(_ call: ToolCall) -> ToolExecution {
+        guard let filename = call.arguments["filename"], let content = call.arguments["content"] else {
+            return fail(call, title: "Изменить файл", detail: "", result: "Ошибка: не указан filename или content")
+        }
+        let url = workspace.resolve(relativePath: filename)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return fail(call, title: "Изменить \(displayPath(filename))", detail: "", result: "Ошибка: файл \(filename) не существует (используйте create_file)")
+        }
+        do {
+            try workspace.writeFile(at: url, content: content)
+            let path = displayPath(filename)
+            let message = "Файл \(filename) обновлён."
+            return ToolExecution(
+                result: message,
+                event: AgentEvent(
+                    tool: call.tool,
+                    title: "Изменить \(path)",
+                    detail: path,
+                    output: message,
+                    status: .success,
+                    isTerminal: false
+                ),
+                change: FileChange(path: path, kind: .modified)
+            )
+        } catch {
+            return fail(call, title: "Изменить \(displayPath(filename))", detail: "", result: "Ошибка изменения файла: \(error.localizedDescription)")
+        }
+    }
+
+    private func readFile(_ call: ToolCall) -> ToolExecution {
+        guard let filename = call.arguments["filename"] else {
+            return fail(call, title: "Прочитать файл", detail: "", result: "Ошибка: не указан filename")
+        }
+        let url = workspace.resolve(relativePath: filename)
+        do {
+            let content = try workspace.readFile(at: url)
+            return ok(call, title: "Прочитать \(displayPath(filename))", detail: displayPath(filename), output: content, result: "Содержимое \(filename):\n\(content)")
+        } catch {
+            return fail(call, title: "Прочитать \(displayPath(filename))", detail: "", result: "Ошибка чтения файла: \(error.localizedDescription)")
+        }
+    }
+
+    private func analyzeFile(_ call: ToolCall) -> ToolExecution {
+        guard let filename = call.arguments["filename"] else {
+            return fail(call, title: "Анализ файла", detail: "", result: "Ошибка: не указан filename")
+        }
+        let url = workspace.resolve(relativePath: filename)
+        do {
+            let content = try workspace.readFile(at: url)
+            let report = analyzeFileContent(filename: filename, content: content)
+            return ok(call, title: "Проанализировать \(displayPath(filename))", detail: displayPath(filename), output: report, result: report)
+        } catch {
+            return fail(call, title: "Проанализировать \(displayPath(filename))", detail: "", result: "Ошибка анализа файла: \(error.localizedDescription)")
+        }
+    }
+
+    private func listFiles(_ call: ToolCall) -> ToolExecution {
+        do {
+            let files = try workspace.listFilesRecursive()
+            let output = files.isEmpty ? "Рабочая область пуста." : files.joined(separator: "\n")
+            return ok(call, title: "Показать файлы", detail: "ls", output: output, result: output)
+        } catch {
+            return fail(call, title: "Показать файлы", detail: "", result: "Ошибка списка файлов: \(error.localizedDescription)")
+        }
+    }
+
+    private func deleteFile(_ call: ToolCall) -> ToolExecution {
+        guard let filename = call.arguments["filename"] else {
+            return fail(call, title: "Удалить файл", detail: "", result: "Ошибка: не указан filename")
+        }
+        let url = workspace.resolve(relativePath: filename)
+        do {
+            try workspace.deleteFile(at: url)
+            let path = displayPath(filename)
+            let message = "Файл \(filename) удалён."
+            return ToolExecution(
+                result: message,
+                event: AgentEvent(
+                    tool: call.tool,
+                    title: "Удалить \(path)",
+                    detail: path,
+                    output: message,
+                    status: .success,
+                    isTerminal: false
+                ),
+                change: FileChange(path: path, kind: .deleted)
+            )
+        } catch {
+            return fail(call, title: "Удалить \(displayPath(filename))", detail: "", result: "Ошибка удаления файла: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Среда выполнения
+
+    private func runSandbox(_ call: ToolCall) -> ToolExecution {
+        guard let code = call.arguments["code"] else {
+            return fail(call, title: "Запустить JavaScript", detail: "", result: "Ошибка: не указан код", terminal: true)
+        }
+        let result = sandbox.run(code: code)
+        let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
+        if result.isSuccess {
+            return ok(call, title: "Запустить в JavaScript-песочнице", detail: code, output: output, result: "Результат: \(result.stdout)", terminal: true)
+        }
+        return fail(call, title: "Запустить в JavaScript-песочнице", detail: code, result: "Ошибка выполнения: \(result.stderr)", terminal: true, output: output)
+    }
+
+    private func compileCode(_ call: ToolCall) -> ToolExecution {
+        guard let code = call.arguments["code"] else {
+            return fail(call, title: "Проверить код", detail: "", result: "Ошибка: не указан код", terminal: true)
+        }
+        let result = sandbox.compileAndRun(code: code)
+        let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
+        if result.isSuccess {
+            return ok(call, title: "Проверить код", detail: code, output: output, result: "Компиляция и выполнение успешны.\nРезультат: \(result.stdout)", terminal: true)
+        }
+        return fail(call, title: "Проверить код", detail: code, result: "Ошибка компиляции: \(result.stderr)", terminal: true, output: output)
+    }
+
+    private func runTerminal(_ call: ToolCall) -> ToolExecution {
+        guard let command = call.arguments["command"], !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return fail(call, title: "Терминал", detail: "", result: "Ошибка: не указана команда", terminal: true)
+        }
+        let output = shell.run(command)
+        let text = output.text.isEmpty ? "(нет вывода)" : output.text
+        if output.exitCode == 0 {
+            return ok(call, title: "Терминал: \(command)", detail: "$ \(command)", output: text, result: "Результат: \(output.text)", terminal: true)
+        }
+        return fail(call, title: "Терминал: \(command)", detail: "$ \(command)", result: "Ошибка выполнения: \(output.text)", terminal: true, output: text)
+    }
+
+    // MARK: - Помощники
+
+    private func ok(
+        _ call: ToolCall,
+        title: String,
+        detail: String,
+        output: String,
+        result: String,
+        terminal: Bool = false
+    ) -> ToolExecution {
+        let trimmedOutput = String(output.prefix(2000))
+        return ToolExecution(
+            result: result,
+            event: AgentEvent(
+                tool: call.tool,
+                title: title,
+                detail: detail,
+                output: trimmedOutput,
+                status: .success,
+                isTerminal: terminal
+            ),
+            change: nil
+        )
+    }
+
+    private func fail(
+        _ call: ToolCall,
+        title: String,
+        detail: String,
+        result: String,
+        terminal: Bool = false,
+        output: String? = nil
+    ) -> ToolExecution {
+        ToolExecution(
+            result: result,
+            event: AgentEvent(
+                tool: call.tool,
+                title: title,
+                detail: detail,
+                output: String((output ?? result).prefix(2000)),
+                status: .failure,
+                isTerminal: terminal
+            ),
+            change: nil
+        )
+    }
+
+    private func displayPath(_ filename: String) -> String {
+        var path = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        while path.hasPrefix("/") { path.removeFirst() }
+        return path.isEmpty ? filename : path
+    }
+
+    /// Структурный анализ файла: размер, длинные строки, маркеры TODO/FIXME.
+    private func analyzeFileContent(filename: String, content: String) -> String {
+        let lines = content.components(separatedBy: .newlines)
+        let nonEmptyLines = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let maxLineLength = lines.map { $0.count }.max() ?? 0
+        let longestLine = lines.enumerated().max(by: { $0.element.count < $1.element.count })?.element ?? ""
+
+        var issues: [String] = []
+        if content.isEmpty { issues.append("Файл пустой.") }
+        if nonEmptyLines.count > 500 {
+            issues.append("Файл большой (\(nonEmptyLines.count) строк) — рекомендуется разбить на модули.")
+        }
+        if maxLineLength > 120 {
+            issues.append("Слишком длинная строка (\(maxLineLength) символов): «\(longestLine.prefix(80))…»")
+        }
+        for (index, line) in lines.enumerated() where line.contains("TODO") || line.contains("FIXME") || line.contains("XXX") {
+            let marker = line.contains("TODO") ? "TODO" : (line.contains("FIXME") ? "FIXME" : "XXX")
+            issues.append("Строка \(index + 1): найден маркер \(marker)")
+        }
+
+        var report = "Анализ файла \(filename):\n"
+        report += "- Строк всего: \(lines.count)\n"
+        report += "- Непустых строк: \(nonEmptyLines.count)\n"
+        report += "- Максимальная длина строки: \(maxLineLength)\n"
+        if issues.isEmpty {
+            report += "- Проблем не выявлено."
+        } else {
+            report += "- Выявленные проблемы:\n" + issues.map { "  • \($0)" }.joined(separator: "\n")
+        }
+        return report
+    }
+}

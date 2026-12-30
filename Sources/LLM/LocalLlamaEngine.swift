@@ -200,9 +200,11 @@ final class LocalLlamaEngine {
         maxTokens: Int = 512,
         temperature: Float = 0.7,
         isCancelled: @escaping () -> Bool,
-        onToken: @escaping (String) -> Void
+        onToken: @escaping (String) -> Void,
+        onStats: ((GenerationStats) -> Void)? = nil
     ) throws -> String {
         try queue.sync {
+            let requestStart = Date()
             try loadLocked(path: modelPath)
             guard let model, let context else { throw LlamaEngineError.notLoaded }
             guard let vocab = llama_model_get_vocab(model) else { throw LlamaEngineError.notLoaded }
@@ -242,6 +244,7 @@ final class LocalLlamaEngine {
             llama_sampler_chain_add(sampler, llama_sampler_init_temp(max(0.01, temperature)))
             llama_sampler_chain_add(sampler, llama_sampler_init_dist(UInt32.random(in: 1..<UInt32.max)))
 
+            let generationStart = Date()
             var output = ""
             var generated = 0
             while generated < maxTokens {
@@ -257,6 +260,14 @@ final class LocalLlamaEngine {
                 generated += 1
                 guard decode(tokens: [token], context: context) else { break }
             }
+            let finished = Date()
+            let stats = GenerationStats(
+                duration: finished.timeIntervalSince(requestStart),
+                generationDuration: finished.timeIntervalSince(generationStart),
+                promptTokens: promptTokens.count,
+                completionTokens: generated
+            )
+            onStats?(stats)
             return output
         }
     }

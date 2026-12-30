@@ -35,14 +35,58 @@ final class CancellationFlag {
     }
 }
 
+/// Статистика одного запроса к LLM для бенчмарка в чате.
+struct GenerationStats: Equatable {
+    var duration: TimeInterval = 0
+    var generationDuration: TimeInterval = 0
+    var promptTokens: Int = 0
+    var completionTokens: Int = 0
+
+    var tokensPerSecond: Double {
+        guard generationDuration > 0.001 else { return 0 }
+        return Double(completionTokens) / generationDuration
+    }
+
+    static func + (lhs: GenerationStats, rhs: GenerationStats) -> GenerationStats {
+        GenerationStats(
+            duration: lhs.duration + rhs.duration,
+            generationDuration: lhs.generationDuration + rhs.generationDuration,
+            promptTokens: lhs.promptTokens + rhs.promptTokens,
+            completionTokens: lhs.completionTokens + rhs.completionTokens
+        )
+    }
+}
+
 /// Провайдер языковой модели: локальный `.gguf` (llama.cpp) или удалённый OpenAI-совместимый API.
 protocol LLMProvider {
     var name: String { get }
     var isLocal: Bool { get }
     func generate(messages: [LLMMessage], onToken: ((String) -> Void)?) async throws -> String
+    func generate(
+        messages: [LLMMessage],
+        onToken: ((String) -> Void)?,
+        onStats: ((GenerationStats) -> Void)?
+    ) async throws -> String
 }
 
 extension LLMProvider {
+    /// Расширенный вызов со статистикой; по умолчанию замеряется только время.
+    func generate(
+        messages: [LLMMessage],
+        onToken: ((String) -> Void)?,
+        onStats: ((GenerationStats) -> Void)?
+    ) async throws -> String {
+        let started = Date()
+        let result = try await generate(messages: messages, onToken: onToken)
+        onStats?(GenerationStats(
+            duration: Date().timeIntervalSince(started),
+            generationDuration: Date().timeIntervalSince(started),
+            promptTokens: 0,
+            completionTokens: max(1, result.count / 4)
+        ))
+        return result
+    }
+
     func generate(messages: [LLMMessage]) async throws -> String {
         try await generate(messages: messages, onToken: nil)
     }
@@ -60,7 +104,7 @@ struct LocalLlamaProvider: LLMProvider {
     let maxTokens: Int
     var isLocal: Bool { true }
 
-    init(name: String, modelURL: URL, cancellation: CancellationFlag? = nil, maxTokens: Int = 768) {
+    init(name: String, modelURL: URL, cancellation: CancellationFlag? = nil, maxTokens: Int = 1024) {
         self.name = name
         self.modelURL = modelURL
         self.cancellation = cancellation
@@ -68,6 +112,14 @@ struct LocalLlamaProvider: LLMProvider {
     }
 
     func generate(messages: [LLMMessage], onToken: ((String) -> Void)?) async throws -> String {
+        try await generate(messages: messages, onToken: onToken, onStats: nil)
+    }
+
+    func generate(
+        messages: [LLMMessage],
+        onToken: ((String) -> Void)?,
+        onStats: ((GenerationStats) -> Void)?
+    ) async throws -> String {
         let path = modelURL.path
         guard FileManager.default.fileExists(atPath: path) else {
             throw LLMProviderError.modelNotAvailable(modelURL.lastPathComponent)
@@ -84,7 +136,8 @@ struct LocalLlamaProvider: LLMProvider {
                         maxTokens: limit,
                         temperature: 0.7,
                         isCancelled: { flag?.isCancelled ?? false },
-                        onToken: { piece in onToken?(piece) }
+                        onToken: { piece in onToken?(piece) },
+                        onStats: { stats in onStats?(stats) }
                     )
                     continuation.resume(returning: result)
                 } catch {
@@ -125,6 +178,16 @@ struct OpenAICompatibleProvider: LLMProvider {
     }
 
     func generate(messages: [LLMMessage], onToken: ((String) -> Void)?) async throws -> String {
+        try await generate(messages: messages, onToken: onToken, onStats: nil)
+    }
+
+    func generate(
+        messages: [LLMMessage],
+        onToken: ((String) -> Void)?,
+        onStats: ((GenerationStats) -> Void)?
+    ) async throws -> String {
+        let started = Date()
+        var chunks = 0
         var request = URLRequest(url: apiEndpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -157,7 +220,18 @@ struct OpenAICompatibleProvider: LLMProvider {
 
         let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
         if contentType.contains("text/event-stream") {
-            return try await consumeStream(bytes: bytes, onToken: onToken)
+            let result = try await consumeStream(bytes: bytes, onToken: { delta in
+                chunks += 1
+                onToken?(delta)
+            })
+            let elapsed = Date().timeIntervalSince(started)
+            onStats?(GenerationStats(
+                duration: elapsed,
+                generationDuration: elapsed,
+                promptTokens: 0,
+                completionTokens: chunks
+            ))
+            return result
         }
 
         // Сервер проигнорировал stream=true и вернул обычный JSON.
@@ -168,6 +242,13 @@ struct OpenAICompatibleProvider: LLMProvider {
             throw LLMProviderError.emptyResponse
         }
         onToken?(content)
+        let elapsed = Date().timeIntervalSince(started)
+        onStats?(GenerationStats(
+            duration: elapsed,
+            generationDuration: elapsed,
+            promptTokens: 0,
+            completionTokens: max(1, content.count / 4)
+        ))
         return content
     }
 

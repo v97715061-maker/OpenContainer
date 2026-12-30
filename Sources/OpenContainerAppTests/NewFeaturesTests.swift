@@ -151,6 +151,66 @@ final class NewFeaturesTests: XCTestCase {
         XCTAssertEqual(provider.calls.first?.first?.role, "system")
     }
 
+    func testParseTruncatedToolCallFromScreenshot() {
+        // Как в реальном ответе маленькой модели: JSON обрезан посреди строки.
+        let text = "{\"tool\":\"create_file\",\"arguments\":{\"filename\":\"hello.txt\",\"content\":\"Привет"
+        let call = AgentLoop.parseToolCall(text)
+        XCTAssertEqual(call?.tool, .createFile)
+        XCTAssertEqual(call?.arguments["filename"], "hello.txt")
+        XCTAssertEqual(call?.arguments["content"], "Привет")
+    }
+
+    func testParseToolCallWithRawNewlinesAndMultipleCalls() {
+        let text = """
+        {"tool":"create_file","arguments":{"filename":"a.txt","content":"line1
+        line2"}}
+        {"tool":"run_terminal","arguments":{"command":"ls"}}
+        """
+        let calls = AgentLoop.parseToolCalls(text)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.first?.tool, .createFile)
+        XCTAssertEqual(calls.first?.arguments["content"], "line1\nline2")
+        XCTAssertEqual(calls.last?.tool, .runTerminal)
+        XCTAssertEqual(calls.last?.arguments["command"], "ls")
+    }
+
+    func testAgentLoopMultiStepSummaryAndStats() async throws {
+        let filename = "agent_multi_\(UUID().uuidString).txt"
+        let url = WorkspaceManager.resolve(relativePath: filename)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let toolJSON = "{\"tool\":\"create_file\",\"arguments\":{\"filename\":\"\(filename)\",\"content\":\"данные\"}}"
+        let provider = MockProvider(responses: [toolJSON, "Готово!"])
+        let agent = AgentLoop(llmProvider: provider)
+        let result = try await agent.handleRequest(
+            messages: [.user("создай файл")],
+            onToken: nil,
+            onEvent: nil
+        )
+        XCTAssertTrue(result.text.contains("Готово!"))
+        XCTAssertTrue(result.text.contains(filename))
+        XCTAssertTrue(result.text.contains("создан"))
+        XCTAssertEqual(result.changes.first?.kind, .created)
+        XCTAssertEqual(result.events.count, 1)
+        XCTAssertGreaterThan(result.stats.completionTokens, 0)
+    }
+
+    func testAgentTerminalToolProducesTerminalEvent() async throws {
+        let toolJSON = "{\"tool\":\"run_terminal\",\"arguments\":{\"command\":\"echo hi\"}}"
+        let provider = MockProvider(responses: [toolJSON, "ok"])
+        let agent = AgentLoop(llmProvider: provider)
+        let result = try await agent.handleRequest(
+            messages: [.user("проверь терминал")],
+            onToken: nil,
+            onEvent: nil
+        )
+        let event = try XCTUnwrap(result.events.first)
+        XCTAssertEqual(event.tool, .runTerminal)
+        XCTAssertTrue(event.isTerminal)
+        XCTAssertEqual(event.status, .success)
+        XCTAssertTrue(result.text.contains("Проверено через среду"))
+    }
+
     func testMarkdownSegmentsParseCodeBlocks() {
         let segments = MessageSegment.parse("Привет:\n```js\nconsole.log(1)\n```\nГотово")
         XCTAssertEqual(segments.count, 3)

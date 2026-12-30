@@ -11,6 +11,10 @@ struct ChatMessage: Identifiable, Equatable {
     var events: [AgentEvent]
     var changes: [FileChange]
     var stats: GenerationStats?
+    /// Текущее действие агента для окна консоли в чате.
+    var status: String
+    /// Полная история записей агента (шаги, команды, результаты).
+    var log: [AgentLogEntry]
 
     enum Role: String, CaseIterable {
         case user, assistant, system
@@ -24,7 +28,9 @@ struct ChatMessage: Identifiable, Equatable {
         isStreaming: Bool = false,
         events: [AgentEvent] = [],
         changes: [FileChange] = [],
-        stats: GenerationStats? = nil
+        stats: GenerationStats? = nil,
+        status: String = "",
+        log: [AgentLogEntry] = []
     ) {
         self.id = id
         self.role = role
@@ -34,6 +40,8 @@ struct ChatMessage: Identifiable, Equatable {
         self.events = events
         self.changes = changes
         self.stats = stats
+        self.status = status
+        self.log = log
     }
 
     static func user(_ content: String) -> ChatMessage {
@@ -118,6 +126,11 @@ final class ChatViewModel: ObservableObject {
                         Task { @MainActor [weak self] in
                             self?.upsert(event: event, in: assistantID)
                         }
+                    },
+                    onStatus: { status in
+                        Task { @MainActor [weak self] in
+                            self?.updateStatus(status, in: assistantID)
+                        }
                     }
                 )
                 streamContinuation.finish()
@@ -158,6 +171,18 @@ final class ChatViewModel: ObservableObject {
         messages[index].content += token
     }
 
+    /// Обновляет текущее действие агента и дописывает его в историю консоли.
+    private func updateStatus(_ status: String, in id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        messages[index].status = trimmed
+        let last = messages[index].log.last(where: { $0.kind == .info })?.text
+        if last != trimmed {
+            messages[index].log.append(AgentLogEntry(kind: .info, text: trimmed))
+        }
+    }
+
     /// Живое добавление события инструмента (пока агент работает).
     private func upsert(event: AgentEvent, in id: UUID) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
@@ -165,7 +190,32 @@ final class ChatViewModel: ObservableObject {
             messages[index].events[eventIndex] = event
         } else {
             messages[index].events.append(event)
+            messages[index].log.append(contentsOf: Self.logEntries(for: event))
         }
+    }
+
+    /// Преобразует событие инструмента в строки полной истории консоли.
+    private static func logEntries(for event: AgentEvent) -> [AgentLogEntry] {
+        var entries: [AgentLogEntry] = []
+        let date = event.date
+        if event.isTerminal {
+            entries.append(AgentLogEntry(kind: .command, text: event.title, date: date))
+            if !event.detail.isEmpty {
+                entries.append(AgentLogEntry(kind: .command, text: event.detail, date: date))
+            }
+            if !event.output.isEmpty {
+                entries.append(AgentLogEntry(kind: .info, text: event.output, date: date))
+            }
+        } else {
+            entries.append(AgentLogEntry(kind: event.status == .failure ? .failure : .command, text: event.title, date: date))
+            if !event.detail.isEmpty && event.detail != event.title {
+                entries.append(AgentLogEntry(kind: .info, text: event.detail, date: date))
+            }
+            if !event.output.isEmpty {
+                entries.append(AgentLogEntry(kind: event.status == .failure ? .failure : .info, text: event.output, date: date))
+            }
+        }
+        return entries
     }
 
     private func finish(
@@ -195,6 +245,18 @@ final class ChatViewModel: ObservableObject {
                 )
             }
             messages[index].isStreaming = false
+            let outcome: String
+            if errorMessage != nil {
+                outcome = "Ошибка"
+            } else if finalText == nil && result == nil {
+                outcome = "Остановлено"
+            } else {
+                outcome = "Готово"
+            }
+            if messages[index].status != outcome {
+                messages[index].status = outcome
+                messages[index].log.append(AgentLogEntry(kind: outcome == "Ошибка" ? .failure : .info, text: outcome))
+            }
             if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 messages[index].content = errorMessage.map { "⚠️ \($0)" } ?? "Генерация остановлена."
             }

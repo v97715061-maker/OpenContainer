@@ -89,7 +89,8 @@ final class AgentLoop {
     func handleRequest(
         messages: [LLMMessage],
         onToken: ((String) -> Void)?,
-        onEvent: ((AgentEvent) -> Void)?
+        onEvent: ((AgentEvent) -> Void)?,
+        onStatus: ((String) -> Void)? = nil
     ) async throws -> AgentResult {
         var conversation = Self.prepareConversation(from: messages)
         let lastUserRequest = messages.last(where: { $0.role == "user" })?.content ?? ""
@@ -99,8 +100,11 @@ final class AgentLoop {
         var stats = GenerationStats()
         var finalText = ""
         var lastError = ""
+        var failureCounts: [String: Int] = [:]
 
+        onStatus?("Подготовка запроса…")
         for step in 1...maxSteps {
+            onStatus?(step == 1 ? "Модель думает…" : "Модель анализирует результат…")
             let gate = AgentStreamGate(enabled: onToken != nil)
             let stepStream: ((String) -> Void)? = onToken == nil ? nil : { token in
                 if let visible = gate.feed(token) { onToken?(visible) }
@@ -135,6 +139,7 @@ final class AgentLoop {
             if calls.isEmpty {
                 if step < maxSteps, Self.looksLikeMalformedToolCall(trimmed) {
                     lastError = "Не удалось разобрать JSON инструмента"
+                    onStatus?("Исправляю JSON-вызов…")
                     conversation.append(.assistant(response))
                     conversation.append(.user("""
                     Твой предыдущий ответ похож на вызов инструмента, но это невалидный JSON.
@@ -152,6 +157,7 @@ final class AgentLoop {
                        assistantResponse: trimmed,
                        alreadyActed: !events.isEmpty
                    ) {
+                    onStatus?("Создаю файл автоматически…")
                     let execution = executor.execute(fallback)
                     events.append(execution.event)
                     if let change = execution.change { changes.append(change) }
@@ -169,8 +175,17 @@ final class AgentLoop {
 
             conversation.append(.assistant(response))
             var toolResults: [String] = []
+            var executedAny = false
             for call in calls {
+                let signature = Self.failureSignature(for: call)
+                if (failureCounts[signature] ?? 0) >= 1 {
+                    // Маленькие модели любят повторять один и тот же сбойный вызов.
+                    toolResults.append("[\(call.tool.rawValue)] Этот вызов уже завершился ошибкой — не повторяй его, выбери другой инструмент или дай итог.")
+                    continue
+                }
+                onStatus?("Выполняю: \(call.tool.displayName) \(Self.statusPreview(for: call))")
                 let execution = executor.execute(call)
+                executedAny = true
                 events.append(execution.event)
                 if let change = execution.change { changes.append(change) }
                 onEvent?(execution.event)
@@ -178,9 +193,15 @@ final class AgentLoop {
                     ? String(execution.result.prefix(3500)) + "\n…(вывод обрезан)"
                     : execution.result
                 toolResults.append("[\(call.tool.rawValue)] \(forModel)")
-                if execution.result.hasPrefix("Ошибка") {
+                if execution.event.status == .failure {
                     lastError = execution.result
+                    failureCounts[signature, default: 0] += 1
                 }
+            }
+            if !executedAny {
+                let summary = Self.composeFinalText("", events: events, changes: changes)
+                finalText = lastError.isEmpty ? summary : summary + "\n\nПоследняя ошибка: \(lastError)"
+                break
             }
             let resultsText = toolResults.joined(separator: "\n")
             conversation.append(.user("""
@@ -197,7 +218,9 @@ final class AgentLoop {
 
         if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             finalText = Self.composeFinalText("", events: events, changes: changes)
+            if !lastError.isEmpty { finalText += "\n\nПоследняя ошибка: \(lastError)" }
         }
+        onStatus?("Готово")
         return AgentResult(text: finalText, events: events, changes: changes, stats: stats)
     }
 
@@ -240,44 +263,4 @@ final class AgentLoop {
         return result
     }
 
-    /// Добавляет к ответу модели итоговый отчёт: что сделано и какие файлы изменились.
-    static func composeFinalText(_ text: String, events: [AgentEvent], changes: [FileChange]) -> String {
-        var parts: [String] = []
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty { parts.append(cleaned) }
-
-        var summaryLines: [String] = []
-        if !changes.isEmpty {
-            summaryLines.append("**Файлы:**")
-            var order: [String] = []
-            var kinds: [String: FileChangeKind] = [:]
-            for change in changes {
-                if kinds[change.path] == nil { order.append(change.path) }
-                kinds[change.path] = change.kind
-            }
-            for path in order {
-                guard let kind = kinds[path] else { continue }
-                let icon: String
-                switch kind {
-                case .created: icon = "＋"
-                case .modified: icon = "✎"
-                case .deleted: icon = "✕"
-                }
-                summaryLines.append("- \(icon) `\(path)` — \(kind.title)")
-            }
-        }
-        let envEvents = events.filter { $0.isTerminal }
-        if !envEvents.isEmpty {
-            let described = envEvents.map { event -> String in
-                let status = event.status == .success ? "успешно" : "ошибка"
-                return "\(event.tool.displayName) (\(status))"
-            }
-            summaryLines.append("**Проверено через среду:** " + described.joined(separator: ", "))
-        }
-        if !summaryLines.isEmpty {
-            if !parts.isEmpty { parts.append("") }
-            parts.append(summaryLines.joined(separator: "\n"))
-        }
-        return parts.joined(separator: "\n")
-    }
 }

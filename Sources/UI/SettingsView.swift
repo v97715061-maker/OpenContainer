@@ -22,6 +22,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     headerCard
+                    selfCheckSection
                     providerSection
                     if providerType == "remote" {
                         remoteSection
@@ -68,9 +69,34 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            PillBadge(text: "v0.1.8 beta", color: Theme.violet)
+            PillBadge(text: "v0.1.9 beta", color: Theme.violet)
         }
         .card()
+    }
+
+    private var selfCheckSection: some View {
+        NavigationLink {
+            SelfCheckView()
+        } label: {
+            HStack(spacing: 12) {
+                GradientIcon(systemName: "checkmark.seal.fill", colors: [Theme.mint, Theme.cyan], size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Проверка")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundColor(.primary)
+                    Text("Быстрый самотест: создать файлы, написать код, проверить и изменить")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            .card()
+        }
+        .buttonStyle(.plain)
     }
 
     private var providerSection: some View {
@@ -248,7 +274,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "О приложении", systemImage: "info.circle.fill", tint: Theme.violet)
-            InfoRow(title: "Версия", value: "0.1.8 beta (build 5)")
+            InfoRow(title: "Версия", value: "0.1.9 beta (build 6)")
             InfoRow(title: "Движок LLM", value: "llama.cpp · Metal/CPU")
             InfoRow(title: "Терминал", value: "встроенный ocsh (JavaScriptCore)")
             InfoRow(title: "Сборка", value: "без кодсайна · CI")

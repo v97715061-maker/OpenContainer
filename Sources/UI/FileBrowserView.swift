@@ -14,6 +14,7 @@ struct FileBrowserView: View {
     @State private var items: [URL] = []
     @State private var isPickerPresented = false
     @State private var editingFile: FileToEdit?
+    @State private var exportCopy: ExportCopy?
     @State private var showNewFileAlert = false
     @State private var showNewFolderAlert = false
     @State private var newFileName = ""
@@ -81,6 +82,11 @@ struct FileBrowserView: View {
         .sheet(item: $editingFile) { file in
             FileEditorView(fileURL: file.url) {
                 reload()
+            }
+        }
+        .sheet(item: $exportCopy) { copy in
+            FileExportPicker(urls: [copy.url]) {
+                finishExport(copy)
             }
         }
         .alert("Ошибка", isPresented: Binding(
@@ -169,29 +175,56 @@ struct FileBrowserView: View {
     private var fileList: some View {
         List {
             ForEach(items, id: \.path) { url in
-                Button {
-                    if WorkspaceManager.isDirectory(url) {
-                        goTo(url)
-                    } else {
-                        editingFile = FileToEdit(url: url)
+                let isDirectory = WorkspaceManager.isDirectory(url)
+                HStack(spacing: 8) {
+                    Button {
+                        if isDirectory {
+                            goTo(url)
+                        } else {
+                            editingFile = FileToEdit(url: url)
+                        }
+                    } label: {
+                        fileRow(url)
                     }
-                } label: {
-                    fileRow(url)
+                    .buttonStyle(.plain)
+
+                    if !isDirectory {
+                        Button {
+                            requestExport(url)
+                        } label: {
+                            Label("Скачать", systemImage: "square.and.arrow.down")
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Theme.indigo)
+                                .padding(8)
+                                .background(Circle().fill(Theme.indigo.opacity(0.12)))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Скачать \(url.lastPathComponent)")
+                    }
                 }
-                .buttonStyle(.plain)
                 .listRowBackground(Color(.secondarySystemGroupedBackground))
-                .swipeActions(edge: .trailing) {
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
                         delete(url)
                     } label: {
                         Label("Удалить", systemImage: "trash")
                     }
+                    if !isDirectory {
+                        Button {
+                            requestExport(url)
+                        } label: {
+                            Label("Скачать", systemImage: "square.and.arrow.down")
+                        }
+                        .tint(Theme.indigo)
+                    }
                 }
                 .contextMenu {
-                    if WorkspaceManager.isDirectory(url) {
+                    if isDirectory {
                         Button { goTo(url) } label: { Label("Открыть", systemImage: "folder") }
                     } else {
                         Button { editingFile = FileToEdit(url: url) } label: { Label("Редактировать", systemImage: "pencil") }
+                        Button { requestExport(url) } label: { Label("Скачать в «Файлы»", systemImage: "square.and.arrow.down") }
                     }
                     Button(role: .destructive) { delete(url) } label: { Label("Удалить", systemImage: "trash") }
                 }
@@ -345,6 +378,24 @@ struct FileBrowserView: View {
             reload()
         } catch {
             errorMessage = "Ошибка удаления: \(error.localizedDescription)"
+        }
+    }
+
+    private func requestExport(_ url: URL) {
+        do {
+            let copy = try WorkspaceManager.makeExportCopy(of: url)
+            exportCopy = ExportCopy(url: copy.url, directory: copy.directory)
+        } catch {
+            errorMessage = "Не удалось подготовить файл к скачиванию: \(error.localizedDescription)"
+        }
+    }
+
+    private func finishExport(_ copy: ExportCopy) {
+        exportCopy = nil
+        let directory = copy.directory
+        // Даём системному пикеру время закончить копирование, затем чистим временную папку.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            WorkspaceManager.cleanupExportCopy(directory: directory)
         }
     }
 

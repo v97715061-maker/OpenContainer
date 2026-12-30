@@ -49,8 +49,12 @@ enum WorkspaceManager {
             return nil
         }
         _ = url.startAccessingSecurityScopedResource()
-        if isStale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-            UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+        if isStale {
+            let fresh = (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                ?? (try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil))
+            if let fresh {
+                UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+            }
         }
         return url
     }
@@ -60,13 +64,44 @@ enum WorkspaceManager {
     static func setRoot(_ url: URL) -> Bool {
         let didAccess = url.startAccessingSecurityScopedResource()
         do {
-            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory ?? false
+            guard isDirectory else {
+                if didAccess { url.stopAccessingSecurityScopedResource() }
+                return false
+            }
+            let data: Data
+            do {
+                data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            } catch {
+                data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            }
             UserDefaults.standard.set(data, forKey: bookmarkKey)
             return true
         } catch {
             if didAccess { url.stopAccessingSecurityScopedResource() }
             return false
         }
+    }
+
+    /// Делает временную копию файла для сохранения в приложение «Файлы».
+    static func makeExportCopy(of source: URL) throws -> (url: URL, directory: URL) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OpenContainerExport-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let destination = directory.appendingPathComponent(source.lastPathComponent)
+            let didAccess = source.startAccessingSecurityScopedResource()
+            defer { if didAccess { source.stopAccessingSecurityScopedResource() } }
+            try FileManager.default.copyItem(at: source, to: destination)
+            return (destination, directory)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    static func cleanupExportCopy(directory: URL) {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     static func resetRoot() {

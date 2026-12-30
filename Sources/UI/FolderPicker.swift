@@ -34,12 +34,17 @@ struct FolderPicker: UIViewControllerRepresentable {
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             guard let url = urls.first else { return }
-            parent.isPresented = false
-            parent.onPick(url)
+            // Даём системному пикеру завершить закрытие, затем обновляем состояние SwiftUI.
+            DispatchQueue.main.async {
+                self.parent.isPresented = false
+                self.parent.onPick(url)
+            }
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            parent.isPresented = false
+            DispatchQueue.main.async {
+                self.parent.isPresented = false
+            }
         }
     }
 }

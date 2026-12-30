@@ -120,7 +120,7 @@ final class AgentToolExecutor {
         let url = workspace.resolve(relativePath: filename)
         do {
             let content = try workspace.readFile(at: url)
-            let report = analyzeFileContent(filename: filename, content: content)
+            let report = FileAnalyzer.analyze(filename: filename, content: content)
             return ok(call, title: "Проанализировать \(displayPath(filename))", detail: displayPath(filename), output: report, result: report)
         } catch {
             return fail(call, title: "Проанализировать \(displayPath(filename))", detail: "", result: "Ошибка анализа файла: \(error.localizedDescription)")
@@ -169,6 +169,9 @@ final class AgentToolExecutor {
         guard let code = call.arguments["code"] else {
             return fail(call, title: "Запустить JavaScript", detail: "", result: "Ошибка: не указан код", terminal: true)
         }
+        if let command = shellCommandIfApplicable(in: code) {
+            return executeShellCommand(command, call: call, automatic: true)
+        }
         let result = sandbox.run(code: code)
         let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
         if result.isSuccess {
@@ -180,6 +183,9 @@ final class AgentToolExecutor {
     private func compileCode(_ call: ToolCall) -> ToolExecution {
         guard let code = call.arguments["code"] else {
             return fail(call, title: "Проверить код", detail: "", result: "Ошибка: не указан код", terminal: true)
+        }
+        if let command = shellCommandIfApplicable(in: code) {
+            return executeShellCommand(command, call: call, automatic: true)
         }
         let result = sandbox.compileAndRun(code: code)
         let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
@@ -193,12 +199,53 @@ final class AgentToolExecutor {
         guard let command = call.arguments["command"], !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return fail(call, title: "Терминал", detail: "", result: "Ошибка: не указана команда", terminal: true)
         }
+        return executeShellCommand(command, call: call, automatic: false)
+    }
+
+    /// Маленькие модели иногда кладут shell-команду (`ls -la`) в `run_sandbox`.
+    /// Если код начинается с известной команды ocsh — выполняем его в терминале.
+    private func shellCommandIfApplicable(in code: String) -> String? {
+        var trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("$ ") { trimmed.removeFirst(2) }
+        guard !trimmed.isEmpty else { return nil }
+        let firstLine = trimmed.components(separatedBy: .newlines).first ?? trimmed
+        guard let first = LinuxShell.tokenize(firstLine).first else { return nil }
+        let base = first.split(separator: "/").last.map(String.init)?.lowercased() ?? first.lowercased()
+        let names: Set<String> = [
+            "ls", "dir", "cat", "cd", "pwd", "echo", "mkdir", "touch", "rm", "cp", "mv",
+            "head", "tail", "wc", "grep", "find", "tree", "js", "node", "uname", "whoami",
+            "hostname", "date", "env", "printenv", "history", "free", "df", "models",
+            "neofetch", "help", "man"
+        ]
+        return names.contains(base) ? trimmed : nil
+    }
+
+    private func executeShellCommand(_ rawCommand: String, call: ToolCall, automatic: Bool) -> ToolExecution {
+        var command = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        if command.hasPrefix("$ ") { command.removeFirst(2) }
         let output = shell.run(command)
         let text = output.text.isEmpty ? "(нет вывода)" : output.text
+        let prefix = automatic ? "Команда выполнена во встроенном терминале (run_terminal).\n" : ""
         if output.exitCode == 0 {
-            return ok(call, title: "Терминал: \(command)", detail: "$ \(command)", output: text, result: "Результат: \(output.text)", terminal: true)
+            return ok(
+                call,
+                title: "Терминал: \(command)",
+                detail: "$ \(command)",
+                output: text,
+                result: prefix + "Результат: \(output.text)",
+                terminal: true,
+                eventTool: .runTerminal
+            )
         }
-        return fail(call, title: "Терминал: \(command)", detail: "$ \(command)", result: "Ошибка выполнения: \(output.text)", terminal: true, output: text)
+        return fail(
+            call,
+            title: "Терминал: \(command)",
+            detail: "$ \(command)",
+            result: prefix + "Ошибка выполнения: \(output.text)",
+            terminal: true,
+            output: text,
+            eventTool: .runTerminal
+        )
     }
 
     // MARK: - Помощники
@@ -209,13 +256,14 @@ final class AgentToolExecutor {
         detail: String,
         output: String,
         result: String,
-        terminal: Bool = false
+        terminal: Bool = false,
+        eventTool: AgentTool? = nil
     ) -> ToolExecution {
         let trimmedOutput = String(output.prefix(2000))
         return ToolExecution(
             result: result,
             event: AgentEvent(
-                tool: call.tool,
+                tool: eventTool ?? call.tool,
                 title: title,
                 detail: detail,
                 output: trimmedOutput,
@@ -232,12 +280,13 @@ final class AgentToolExecutor {
         detail: String,
         result: String,
         terminal: Bool = false,
-        output: String? = nil
+        output: String? = nil,
+        eventTool: AgentTool? = nil
     ) -> ToolExecution {
         ToolExecution(
             result: result,
             event: AgentEvent(
-                tool: call.tool,
+                tool: eventTool ?? call.tool,
                 title: title,
                 detail: detail,
                 output: String((output ?? result).prefix(2000)),
@@ -252,37 +301,5 @@ final class AgentToolExecutor {
         var path = filename.trimmingCharacters(in: .whitespacesAndNewlines)
         while path.hasPrefix("/") { path.removeFirst() }
         return path.isEmpty ? filename : path
-    }
-
-    /// Структурный анализ файла: размер, длинные строки, маркеры TODO/FIXME.
-    private func analyzeFileContent(filename: String, content: String) -> String {
-        let lines = content.components(separatedBy: .newlines)
-        let nonEmptyLines = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let maxLineLength = lines.map { $0.count }.max() ?? 0
-        let longestLine = lines.enumerated().max(by: { $0.element.count < $1.element.count })?.element ?? ""
-
-        var issues: [String] = []
-        if content.isEmpty { issues.append("Файл пустой.") }
-        if nonEmptyLines.count > 500 {
-            issues.append("Файл большой (\(nonEmptyLines.count) строк) — рекомендуется разбить на модули.")
-        }
-        if maxLineLength > 120 {
-            issues.append("Слишком длинная строка (\(maxLineLength) символов): «\(longestLine.prefix(80))…»")
-        }
-        for (index, line) in lines.enumerated() where line.contains("TODO") || line.contains("FIXME") || line.contains("XXX") {
-            let marker = line.contains("TODO") ? "TODO" : (line.contains("FIXME") ? "FIXME" : "XXX")
-            issues.append("Строка \(index + 1): найден маркер \(marker)")
-        }
-
-        var report = "Анализ файла \(filename):\n"
-        report += "- Строк всего: \(lines.count)\n"
-        report += "- Непустых строк: \(nonEmptyLines.count)\n"
-        report += "- Максимальная длина строки: \(maxLineLength)\n"
-        if issues.isEmpty {
-            report += "- Проблем не выявлено."
-        } else {
-            report += "- Выявленные проблемы:\n" + issues.map { "  • \($0)" }.joined(separator: "\n")
-        }
-        return report
     }
 }

@@ -65,11 +65,14 @@ struct ChatBubble: View {
                     }
                 )
 
-                if !message.events.isEmpty || message.stats != nil {
+                if !message.events.isEmpty || message.stats != nil || !message.log.isEmpty || !message.status.isEmpty {
                     AgentActivityView(
                         events: message.events,
                         changes: message.changes,
-                        stats: message.stats
+                        stats: message.stats,
+                        status: message.status,
+                        log: message.log,
+                        isRunning: message.isStreaming
                     )
                 }
 
@@ -117,7 +120,13 @@ struct ChatView: View {
         .navigationTitle("Чат")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                NavigationLink {
+                    SelfCheckView()
+                } label: {
+                    Image(systemName: "checkmark.seal")
+                }
+                .accessibilityLabel("Проверка приложения")
                 Button {
                     model.clear()
                 } label: {

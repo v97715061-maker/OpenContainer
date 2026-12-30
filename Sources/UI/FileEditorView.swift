@@ -10,6 +10,7 @@ struct FileEditorView: View {
     @State private var originalText = ""
     @State private var errorMessage: String?
     @State private var loaded = false
+    @State private var exportCopy: ExportCopy?
 
     private var isChanged: Bool { text != originalText }
 
@@ -35,12 +36,29 @@ struct FileEditorView: View {
                     Button("Закрыть") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Сохранить") { save() }
-                        .font(.body.weight(.semibold))
-                        .disabled(!isChanged)
+                    HStack(spacing: 12) {
+                        Button {
+                            requestExport()
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .accessibilityLabel("Скачать в «Файлы»")
+                        Button("Сохранить") { save() }
+                            .font(.body.weight(.semibold))
+                            .disabled(!isChanged)
+                    }
                 }
             }
             .onAppear(perform: load)
+            .sheet(item: $exportCopy) { copy in
+                FileExportPicker(urls: [copy.url]) {
+                    exportCopy = nil
+                    let directory = copy.directory
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        WorkspaceManager.cleanupExportCopy(directory: directory)
+                    }
+                }
+            }
             .alert("Ошибка", isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
@@ -80,6 +98,15 @@ struct FileEditorView: View {
             onSave?()
         } catch {
             errorMessage = "Не удалось сохранить файл: \(error.localizedDescription)"
+        }
+    }
+
+    private func requestExport() {
+        do {
+            let copy = try WorkspaceManager.makeExportCopy(of: fileURL)
+            exportCopy = ExportCopy(url: copy.url, directory: copy.directory)
+        } catch {
+            errorMessage = "Не удалось подготовить файл к скачиванию: \(error.localizedDescription)"
         }
     }
 }

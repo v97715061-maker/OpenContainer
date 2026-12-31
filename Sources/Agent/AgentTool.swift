@@ -11,6 +11,8 @@ enum AgentTool: String, CaseIterable, Codable {
     case analyzeFile = "analyze_file"
     case compileCode = "compile_code"
     case runTerminal = "run_terminal"
+    case runCode = "run_code"
+    case mcpCall = "mcp_call"
 
     /// Понятное пользователю название инструмента.
     var displayName: String {
@@ -24,6 +26,8 @@ enum AgentTool: String, CaseIterable, Codable {
         case .analyzeFile: return "анализ файла"
         case .compileCode: return "проверка кода"
         case .runTerminal: return "терминал"
+        case .runCode: return "запуск кода"
+        case .mcpCall: return "MCP-инструмент"
         }
     }
 }

@@ -11,6 +11,11 @@ struct FileEditorView: View {
     @State private var errorMessage: String?
     @State private var loaded = false
     @State private var exportCopy: ExportCopy?
+    @State private var isRunPresented = false
+
+    private var canRun: Bool {
+        CodeLanguage.detect(filename: fileURL.lastPathComponent) != nil
+    }
 
     private var isChanged: Bool { text != originalText }
 
@@ -37,6 +42,16 @@ struct FileEditorView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
+                        if canRun {
+                            Button {
+                                if isChanged { save() }
+                                isRunPresented = true
+                            } label: {
+                                Image(systemName: "play.fill")
+                                    .foregroundColor(Theme.mint)
+                            }
+                            .accessibilityLabel("Запустить в песочнице")
+                        }
                         Button {
                             requestExport()
                         } label: {
@@ -50,6 +65,9 @@ struct FileEditorView: View {
                 }
             }
             .onAppear(perform: load)
+            .sheet(isPresented: $isRunPresented) {
+                FileRunView(fileURL: fileURL)
+            }
             .sheet(item: $exportCopy) { copy in
                 FileExportPicker(urls: [copy.url]) {
                     exportCopy = nil

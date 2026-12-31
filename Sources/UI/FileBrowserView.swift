@@ -15,6 +15,8 @@ struct FileBrowserView: View {
     @State private var isPickerPresented = false
     @State private var editingFile: FileToEdit?
     @State private var exportCopy: ExportCopy?
+    @State private var codeActionFile: FileToEdit?
+    @State private var runningFile: FileToEdit?
     @State private var showNewFileAlert = false
     @State private var showNewFolderAlert = false
     @State private var newFileName = ""
@@ -87,6 +89,41 @@ struct FileBrowserView: View {
         .sheet(item: $exportCopy) { copy in
             FileExportPicker(urls: [copy.url]) {
                 finishExport(copy)
+            }
+        }
+        .sheet(item: $runningFile) { file in
+            FileRunView(fileURL: file.url)
+        }
+        .confirmationDialog(
+            codeActionFile.map { "Файл \($0.url.lastPathComponent)" } ?? "",
+            isPresented: Binding(
+                get: { codeActionFile != nil },
+                set: { if !$0 { codeActionFile = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let file = codeActionFile {
+                Button {
+                    codeActionFile = nil
+                    runningFile = file
+                } label: {
+                    Label("Запустить в песочнице", systemImage: "play.circle.fill")
+                }
+                Button {
+                    codeActionFile = nil
+                    editingFile = file
+                } label: {
+                    Label("Открыть в редакторе", systemImage: "pencil")
+                }
+                Button {
+                    codeActionFile = nil
+                    requestExport(file.url)
+                } label: {
+                    Label("Скачать в «Файлы»", systemImage: "square.and.arrow.down")
+                }
+                Button("Отмена", role: .cancel) {
+                    codeActionFile = nil
+                }
             }
         }
         .alert("Ошибка", isPresented: Binding(
@@ -176,10 +213,13 @@ struct FileBrowserView: View {
         List {
             ForEach(items, id: \.path) { url in
                 let isDirectory = WorkspaceManager.isDirectory(url)
+                let canRun = !isDirectory && CodeLanguage.detect(filename: url.lastPathComponent) != nil
                 HStack(spacing: 8) {
                     Button {
                         if isDirectory {
                             goTo(url)
+                        } else if canRun {
+                            codeActionFile = FileToEdit(url: url)
                         } else {
                             editingFile = FileToEdit(url: url)
                         }
@@ -189,6 +229,20 @@ struct FileBrowserView: View {
                     .buttonStyle(.plain)
 
                     if !isDirectory {
+                        if canRun {
+                            Button {
+                                runningFile = FileToEdit(url: url)
+                            } label: {
+                                Label("Запустить", systemImage: "play.fill")
+                                    .labelStyle(.iconOnly)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(Theme.mint)
+                                    .padding(8)
+                                    .background(Circle().fill(Theme.mint.opacity(0.14)))
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Запустить \(url.lastPathComponent) в песочнице")
+                        }
                         Button {
                             requestExport(url)
                         } label: {
@@ -211,6 +265,14 @@ struct FileBrowserView: View {
                         Label("Удалить", systemImage: "trash")
                     }
                     if !isDirectory {
+                        if canRun {
+                            Button {
+                                runningFile = FileToEdit(url: url)
+                            } label: {
+                                Label("Запустить", systemImage: "play.fill")
+                            }
+                            .tint(Theme.mint)
+                        }
                         Button {
                             requestExport(url)
                         } label: {
@@ -223,6 +285,9 @@ struct FileBrowserView: View {
                     if isDirectory {
                         Button { goTo(url) } label: { Label("Открыть", systemImage: "folder") }
                     } else {
+                        if canRun {
+                            Button { runningFile = FileToEdit(url: url) } label: { Label("Запустить в песочнице", systemImage: "play.circle.fill") }
+                        }
                         Button { editingFile = FileToEdit(url: url) } label: { Label("Редактировать", systemImage: "pencil") }
                         Button { requestExport(url) } label: { Label("Скачать в «Файлы»", systemImage: "square.and.arrow.down") }
                     }
@@ -419,11 +484,11 @@ struct FileBrowserView: View {
     private func iconName(for url: URL) -> String {
         switch url.pathExtension.lowercased() {
         case "swift": return "swift"
-        case "js", "ts": return "curlybraces"
+        case "js", "mjs", "jsx", "ts", "tsx", "py", "pyw": return "curlybraces"
         case "json": return "curlybraces.square"
         case "md", "txt": return "doc.text"
-        case "sh": return "terminal"
-        case "html", "css": return "globe"
+        case "sh", "bash", "zsh": return "terminal"
+        case "html", "htm", "css": return "globe"
         default: return "doc"
         }
     }

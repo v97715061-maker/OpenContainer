@@ -31,6 +31,7 @@ targets:
       - path: Sources/Linux
       - path: Sources/Sandbox
       - path: Sources/Agent
+      - path: Sources/MCP
       - path: Sources/UI
     settings:
       base:
@@ -62,6 +63,7 @@ targets:
       - path: Sources/Linux
       - path: Sources/Sandbox
       - path: Sources/Agent
+      - path: Sources/MCP
       - path: Sources/UI
     settings:
       base:

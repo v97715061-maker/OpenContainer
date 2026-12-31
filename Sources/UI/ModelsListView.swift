@@ -21,6 +21,7 @@ struct ModelsListView: View {
                     }
 
                     downloadSection
+                    AgentProfileCard()
                     catalogSection
                     customURLSection
                     footer

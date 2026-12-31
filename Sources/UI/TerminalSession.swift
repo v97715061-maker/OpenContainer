@@ -24,7 +24,7 @@ final class TerminalSession: ObservableObject {
     func printBanner() {
         lines.append(TerminalLine(
             kind: .system,
-            text: "OpenContainer Linux 0.1.9 (sandbox) · aarch64\nВстроенный shell без Process/QEMU. Команда help покажет возможности."
+            text: "OpenContainer Linux 1.0 (sandbox) · aarch64\nВстроенный shell без Process/QEMU. Команда help покажет возможности."
         ))
     }
 

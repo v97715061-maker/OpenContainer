@@ -137,6 +137,29 @@ final class SelfCheckModel: ObservableObject {
         }
 
         await runStep(8) { [self] in
+            let execution = executor.execute(makeCall(.runCode, [
+                "code": "print('py-selfcheck', 3 * 7)",
+                "language": "python"
+            ]))
+            let output = execution.event.output
+            let ok = execution.event.status == .success && output.contains("py-selfcheck 21")
+            return (ok, ok ? "Python ???????? ???: \(firstLine(output))" : "?????? Python: \(output)")
+        }
+
+        await runStep(9) { [self] in
+            let pyFile = "_selfcheck/check.py"
+            _ = executor.execute(makeCall(.createFile, [
+                "filename": pyFile,
+                "content": "def mul(a, b):\n    return a * b\nprint('py-file', mul(6, 7))\n"
+            ]))
+            let execution = executor.execute(makeCall(.runCode, ["filename": pyFile]))
+            let output = execution.event.output
+            _ = executor.execute(makeCall(.deleteFile, ["filename": pyFile]))
+            let ok = execution.event.status == .success && output.contains("py-file 42")
+            return (ok, ok ? "Python-???? ????????: \(firstLine(output))" : "?????? ??????? Python-?????: \(output)")
+        }
+
+        await runStep(10) { [self] in
             let execution = executor.execute(makeCall(.deleteFile, ["filename": fileName]))
             let url = WorkspaceManager.resolve(relativePath: fileName)
             let gone = !FileManager.default.fileExists(atPath: url.path)

@@ -5,8 +5,8 @@ extension LinuxShell {
     NAME="OpenContainer Linux"
     ID=opencontainer
     ID_LIKE=linux
-    VERSION_ID="0.1.9"
-    PRETTY_NAME="OpenContainer Linux 0.1.9 (sandbox)"
+    VERSION_ID="1.0"
+    PRETTY_NAME="OpenContainer Linux 1.0 (sandbox)"
     HOME_URL="https://github.com/v97715061-maker/OpenContainer"
     """
 
@@ -31,6 +31,8 @@ extension LinuxShell {
         case "find": return cmdFind(args)
         case "tree": return cmdTree(args)
         case "js", "node": return cmdJS(args, stdin: stdin)
+        case "python", "python3", "py": return cmdPython(args, stdin: stdin)
+        case "bash", "sh": return cmdShell(args, stdin: stdin)
         case "uname": return .ok(uname(args))
         case "whoami": return .ok(user)
         case "hostname": return .ok(host)
@@ -312,6 +314,49 @@ extension LinuxShell {
         return ShellOutput(text: combined, exitCode: result.exitCode == 0 ? 0 : 1, shouldClear: false)
     }
 
+    private func cmdPython(_ args: [String], stdin: String) -> ShellOutput {
+        var code = ""
+        if args.first == "-c" {
+            code = args.dropFirst().joined(separator: " ")
+        } else if let first = args.first, fs.exists(first, cwd: cwd), !fs.isDirectory(first, cwd: cwd) {
+            do { code = try fs.read(first, cwd: cwd) } catch { return .error("python: \(error.localizedDescription)") }
+        } else if !args.isEmpty {
+            code = args.joined(separator: " ")
+        } else if !stdin.isEmpty {
+            code = stdin
+        }
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .error("python: используйте python script.py, python -c \"print(2+2)\" или передайте код через stdin")
+        }
+        let result = sandboxEngine.run(code: code, language: .python)
+        let combined = [result.stdout, result.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
+        return ShellOutput(text: combined, exitCode: result.exitCode == 0 ? 0 : 1, shouldClear: false)
+    }
+
+    private func cmdShell(_ args: [String], stdin: String) -> ShellOutput {
+        var script = ""
+        if args.first == "-c" {
+            script = args.dropFirst().joined(separator: " ")
+        } else if let first = args.first, fs.exists(first, cwd: cwd), !fs.isDirectory(first, cwd: cwd) {
+            do { script = try fs.read(first, cwd: cwd) } catch { return .error("sh: \(error.localizedDescription)") }
+        } else if !stdin.isEmpty {
+            script = stdin
+        } else {
+            script = args.joined(separator: " ")
+        }
+        guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .error("sh: пустой скрипт")
+        }
+        var last = ShellOutput.ok()
+        for line in script.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            last = run(trimmed)
+            if last.exitCode != 0 { break }
+        }
+        return last
+    }
+
     private func uname(_ args: [String]) -> String {
         if args.contains("-a") {
             return "Linux opencontainer 6.1.0-opencontainer #1 SMP PREEMPT aarch64 GNU/Linux"
@@ -335,7 +380,7 @@ extension LinuxShell {
             art,
             "\(user)@\(host)",
             "----------------------",
-            "OS:        OpenContainer Linux 0.1.9 (sandbox)",
+            "OS:        OpenContainer Linux 1.0 (sandbox)",
             "Host:      \(profile.deviceName) (\(profile.deviceIdentifier))",
             "Kernel:    aarch64 6.1.0-opencontainer",
             "Shell:     ocsh (встроенный, без Process/QEMU)",

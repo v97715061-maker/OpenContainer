@@ -35,6 +35,8 @@ final class AgentToolExecutor {
         case .runSandbox: return runSandbox(call)
         case .compileCode: return compileCode(call)
         case .runTerminal: return runTerminal(call)
+        case .runCode: return runCode(call)
+        case .mcpCall: return fail(call, title: "MCP-инструмент", detail: "", result: "Ошибка: MCP-клиент недоступен")
         }
     }
 
@@ -167,32 +169,89 @@ final class AgentToolExecutor {
 
     private func runSandbox(_ call: ToolCall) -> ToolExecution {
         guard let code = call.arguments["code"] else {
-            return fail(call, title: "Запустить JavaScript", detail: "", result: "Ошибка: не указан код", terminal: true)
+            return fail(call, title: "Запустить код", detail: "", result: "Ошибка: не указан код", terminal: true)
         }
-        if let command = shellCommandIfApplicable(in: code) {
+        let language = CodeLanguage.detect(
+            explicit: call.arguments["language"],
+            filename: call.arguments["filename"],
+            code: code
+        )
+        if language == .javascript, let command = shellCommandIfApplicable(in: code) {
             return executeShellCommand(command, call: call, automatic: true)
         }
-        let result = sandbox.run(code: code)
-        let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
+        let result = sandbox.run(code: code, language: language)
+        let output = combinedOutput(result)
+        let title = "Запустить (\(language.displayName))"
         if result.isSuccess {
-            return ok(call, title: "Запустить в JavaScript-песочнице", detail: code, output: output, result: "Результат: \(result.stdout)", terminal: true)
+            return ok(call, title: title, detail: code, output: output, result: "Результат (\(language.displayName)): \(result.stdout)", terminal: true)
         }
-        return fail(call, title: "Запустить в JavaScript-песочнице", detail: code, result: "Ошибка выполнения: \(result.stderr)", terminal: true, output: output)
+        return fail(call, title: title, detail: code, result: "Ошибка выполнения (\(language.displayName)):\n\(result.stderr)", terminal: true, output: output)
     }
 
     private func compileCode(_ call: ToolCall) -> ToolExecution {
         guard let code = call.arguments["code"] else {
             return fail(call, title: "Проверить код", detail: "", result: "Ошибка: не указан код", terminal: true)
         }
-        if let command = shellCommandIfApplicable(in: code) {
+        let language = CodeLanguage.detect(
+            explicit: call.arguments["language"],
+            filename: call.arguments["filename"],
+            code: code
+        )
+        if language == .javascript, let command = shellCommandIfApplicable(in: code) {
             return executeShellCommand(command, call: call, automatic: true)
         }
-        let result = sandbox.compileAndRun(code: code)
-        let output = result.stdout.isEmpty ? (result.stderr.isEmpty ? "(нет вывода)" : result.stderr) : result.stdout
+        let result = sandbox.run(code: code, language: language)
+        let output = combinedOutput(result)
         if result.isSuccess {
-            return ok(call, title: "Проверить код", detail: code, output: output, result: "Компиляция и выполнение успешны.\nРезультат: \(result.stdout)", terminal: true)
+            let summary = language.isExecutable ? "Код проверен и выполнен." : "Проверка синтаксиса пройдена."
+            return ok(call, title: "Проверить (\(language.displayName))", detail: code, output: output, result: "\(summary)\nРезультат (\(language.displayName)): \(result.stdout)", terminal: true)
         }
-        return fail(call, title: "Проверить код", detail: code, result: "Ошибка компиляции: \(result.stderr)", terminal: true, output: output)
+        return fail(call, title: "Проверить (\(language.displayName))", detail: code, result: "Ошибка (\(language.displayName)):\n\(result.stderr)", terminal: true, output: output)
+    }
+
+    private func runCode(_ call: ToolCall) -> ToolExecution {
+        var code = call.arguments["code"]
+        let filename = call.arguments["filename"]
+        if code == nil, let filename, !filename.isEmpty {
+            do {
+                code = try workspace.readFile(at: workspace.resolve(relativePath: filename))
+            } catch {
+                return fail(call, title: "Запустить \(displayPath(filename))", detail: "", result: "Ошибка чтения файла: \(error.localizedDescription)", terminal: true)
+            }
+        }
+        guard let code else {
+            return fail(call, title: "Запустить код", detail: "", result: "Ошибка: укажите filename или code", terminal: true)
+        }
+        let language = CodeLanguage.detect(
+            explicit: call.arguments["language"],
+            filename: filename,
+            code: code
+        )
+        let label = filename?.isEmpty == false ? displayPath(filename!) : language.displayName
+        if language == .shell {
+            let output = shell.run(code)
+            let text = output.text.isEmpty ? "(нет вывода)" : output.text
+            if output.exitCode == 0 {
+                return ok(call, title: "Запустить \(label)", detail: "$ bash \(label)", output: text, result: "Результат (Shell): \(output.text)", terminal: true)
+            }
+            return fail(call, title: "Запустить \(label)", detail: "$ bash \(label)", result: "Ошибка выполнения (Shell): \(output.text)", terminal: true, output: text)
+        }
+        let result = sandbox.run(code: code, language: language)
+        let output = combinedOutput(result)
+        let detail = filename?.isEmpty == false ? "$ run \(label)" : code
+        if result.isSuccess {
+            return ok(call, title: "Запустить \(label)", detail: detail, output: output, result: "Результат (\(language.displayName)): \(result.stdout)", terminal: true)
+        }
+        return fail(call, title: "Запустить \(label)", detail: detail, result: "Ошибка выполнения (\(language.displayName)):\n\(result.stderr)", terminal: true, output: output)
+    }
+
+    private func combinedOutput(_ result: ExecutionResult) -> String {
+        if !result.stdout.isEmpty && !result.stderr.isEmpty {
+            return result.stdout + "\n" + result.stderr
+        }
+        if !result.stdout.isEmpty { return result.stdout }
+        if !result.stderr.isEmpty { return result.stderr }
+        return "(нет вывода)"
     }
 
     private func runTerminal(_ call: ToolCall) -> ToolExecution {

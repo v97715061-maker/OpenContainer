@@ -228,4 +228,4 @@ jobs:
             dist/OpenContainer.tipa
           fail_on_unmatched_files: true
           draft: false
-          prerelease: true
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'rc') }}

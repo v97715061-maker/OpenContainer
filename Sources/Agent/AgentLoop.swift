@@ -92,7 +92,14 @@ final class AgentLoop {
         onEvent: ((AgentEvent) -> Void)?,
         onStatus: ((String) -> Void)? = nil
     ) async throws -> AgentResult {
-        var conversation = Self.prepareConversation(from: messages)
+        if !MCPStore.load().isEmpty {
+            onStatus?("Проверяю MCP-серверы…")
+        }
+        let mcpSummary = MCPStore.load().isEmpty ? "" : await MCPManager.summary()
+        var conversation = Self.prepareConversation(
+            from: messages,
+            systemPrompt: AgentPrompt.build(mcpSummary: mcpSummary)
+        )
         let lastUserRequest = messages.last(where: { $0.role == "user" })?.content ?? ""
 
         var events: [AgentEvent] = []
@@ -183,8 +190,14 @@ final class AgentLoop {
                     toolResults.append("[\(call.tool.rawValue)] Этот вызов уже завершился ошибкой — не повторяй его, выбери другой инструмент или дай итог.")
                     continue
                 }
-                onStatus?("Выполняю: \(call.tool.displayName) \(Self.statusPreview(for: call))")
-                let execution = executor.execute(call)
+                let execution: ToolExecution
+                if call.tool == .mcpCall {
+                    onStatus?("MCP: \(call.arguments["server"] ?? "") / \(call.arguments["tool"] ?? "")")
+                    execution = await MCPManager.execute(call)
+                } else {
+                    onStatus?("Выполняю: \(call.tool.displayName) \(Self.statusPreview(for: call))")
+                    execution = executor.execute(call)
+                }
                 executedAny = true
                 events.append(execution.event)
                 if let change = execution.change { changes.append(change) }
@@ -247,8 +260,8 @@ final class AgentLoop {
 
     /// Оставляет system-промпт и последние сообщения в разумном бюджете символов,
     /// чтобы модель не теряла инструкции из-за переполнения контекста.
-    private static func prepareConversation(from messages: [LLMMessage]) -> [LLMMessage] {
-        var result: [LLMMessage] = [.system(AgentPrompt.text)]
+    private static func prepareConversation(from messages: [LLMMessage], systemPrompt: String) -> [LLMMessage] {
+        var result: [LLMMessage] = [.system(systemPrompt)]
         let recent = Array(messages.suffix(12))
         var budget = 5000
         var kept: [LLMMessage] = []

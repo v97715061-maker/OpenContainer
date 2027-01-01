@@ -4,9 +4,9 @@
 
 Проект не требует App Store, macOS или Xcode на вашем компьютере: сборка `.ipa` и `.tipa` полностью автоматизирована через GitHub Actions.
 
-- **Текущая версия:** `1.2` (build 9)
+- **Текущая версия:** `1.3` (build 10)
 - **Минимальная версия iOS:** 16.4
-- **Последний релиз:** [v1.2](https://github.com/v97715061-maker/OpenContainer/releases/tag/v1.2)
+- **Последний релиз:** [v1.3](https://github.com/v97715061-maker/OpenContainer/releases/tag/v1.3)
 - **Репозиторий:** [github.com/v97715061-maker/OpenContainer](https://github.com/v97715061-maker/OpenContainer)
 
 ---

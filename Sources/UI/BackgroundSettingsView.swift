@@ -25,7 +25,7 @@ struct BackgroundSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             enabled = BackgroundKeeper.shared.isEnabled
-            keeper.refreshMemory()
+            keeper.applyMaximumMemoryLimit()
         }
         .onReceive(timer) { _ in
             keeper.refreshMemory()

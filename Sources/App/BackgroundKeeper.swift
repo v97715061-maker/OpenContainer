@@ -52,6 +52,7 @@ final class BackgroundKeeper: NSObject, ObservableObject {
     private var player: AVAudioPlayer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
+    private var reapplyWorkItem: DispatchWorkItem?
 
     private override init() {
         super.init()
@@ -84,6 +85,7 @@ final class BackgroundKeeper: NSObject, ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             self.applyMaximumMemoryLimit()
+            self.scheduleReapply()
             guard self.isEnabled else { return }
             if self.isRunning { self.player?.play() } else { self.startAudio() }
         })
@@ -124,6 +126,7 @@ final class BackgroundKeeper: NSObject, ObservableObject {
     func startIfEnabled() {
         if Self.isTrollStoreBuild {
             applyMaximumMemoryLimit()
+            scheduleReapply()
         } else {
             refreshMemory()
         }
@@ -141,10 +144,23 @@ final class BackgroundKeeper: NSObject, ObservableObject {
             return
         }
         applyMaximumMemoryLimit()
+        scheduleReapply()
         guard !isRunning else { return }
         startAudio()
         beginBackgroundTask()
         refreshMemory()
+    }
+
+    /// Ядро может применить лимит только после перехода процесса в active;
+    /// поэтому повторяем установку лимита с небольшой задержкой.
+    private func scheduleReapply() {
+        reapplyWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, Self.isTrollStoreBuild else { return }
+            self.applyMaximumMemoryLimit()
+        }
+        reapplyWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
     }
 
     func stop() {

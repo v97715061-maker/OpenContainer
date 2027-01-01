@@ -35,7 +35,7 @@ final class LinuxShell {
             "TERM": "xterm-256color",
             "LANG": "ru_RU.UTF-8",
             "HOSTNAME": host,
-            "OS": "OpenContainer Linux 1.2"
+            "OS": "OpenContainer Linux 1.3"
         ]
     }
 

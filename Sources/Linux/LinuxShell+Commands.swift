@@ -5,8 +5,8 @@ extension LinuxShell {
     NAME="OpenContainer Linux"
     ID=opencontainer
     ID_LIKE=linux
-    VERSION_ID="1.0"
-    PRETTY_NAME="OpenContainer Linux 1.0 (sandbox)"
+    VERSION_ID="1.1"
+    PRETTY_NAME="OpenContainer Linux 1.1 (sandbox)"
     HOME_URL="https://github.com/v97715061-maker/OpenContainer"
     """
 
@@ -359,9 +359,9 @@ extension LinuxShell {
 
     private func uname(_ args: [String]) -> String {
         if args.contains("-a") {
-            return "Linux opencontainer 6.1.0-opencontainer #1 SMP PREEMPT aarch64 GNU/Linux"
+            return "Linux opencontainer 6.1.1-opencontainer #1 SMP PREEMPT aarch64 GNU/Linux"
         }
-        if args.contains("-r") { return "6.1.0-opencontainer" }
+        if args.contains("-r") { return "6.1.1-opencontainer" }
         if args.contains("-m") { return "aarch64" }
         if args.contains("-n") { return host }
         return "Linux"
@@ -380,9 +380,9 @@ extension LinuxShell {
             art,
             "\(user)@\(host)",
             "----------------------",
-            "OS:        OpenContainer Linux 1.0 (sandbox)",
+            "OS:        OpenContainer Linux 1.1 (sandbox)",
             "Host:      \(profile.deviceName) (\(profile.deviceIdentifier))",
-            "Kernel:    aarch64 6.1.0-opencontainer",
+            "Kernel:    aarch64 6.1.1-opencontainer",
             "Shell:     ocsh (встроенный, без Process/QEMU)",
             "CPU:       \(profile.cpuCount) ядер",
             "Memory:    \(SizeFormat.text(profile.totalRAM)) RAM, доступно \(SizeFormat.text(profile.memoryBudget)) под модель",

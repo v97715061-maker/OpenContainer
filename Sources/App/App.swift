@@ -6,6 +6,9 @@ struct OpenContainerApp: App {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(nil)
+                .onAppear {
+                    BackgroundKeeper.shared.startIfEnabled()
+                }
         }
     }
 }

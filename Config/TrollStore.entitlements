@@ -2,12 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- TrollStore.no-sandbox: приложение работает вне песочницы -->
+    <!-- TrollStore: no-sandbox / platform application -->
     <key>platform-application</key>
     <true/>
     <key>com.apple.private.security.no-sandbox</key>
     <true/>
     <key>com.apple.private.security.storage.AppDataContainers</key>
+    <true/>
+    <!-- Maximum Jetsam memory limit allowed by the kernel for this device -->
+    <key>com.apple.developer.kernel.increased-memory-limit</key>
+    <true/>
+    <key>com.apple.developer.kernel.increased-debugging-memory-limit</key>
+    <true/>
+    <key>com.apple.developer.kernel.extended-virtual-addressing</key>
     <true/>
 </dict>
 </plist>

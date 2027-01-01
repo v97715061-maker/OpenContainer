@@ -23,6 +23,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     headerCard
                     selfCheckSection
+                    backgroundSection
                     mcpSection
                     providerSection
                     if providerType == "remote" {
@@ -70,7 +71,7 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            PillBadge(text: "v1.0", color: Theme.violet)
+            PillBadge(text: "v1.1", color: Theme.violet)
         }
         .card()
     }
@@ -86,6 +87,31 @@ struct SettingsView: View {
                         .font(.system(.subheadline, design: .rounded).weight(.bold))
                         .foregroundColor(.primary)
                     Text("Быстрый самотест: создать файлы, написать код, проверить и изменить")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            .card()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var backgroundSection: some View {
+        NavigationLink {
+            BackgroundSettingsView()
+        } label: {
+            HStack(spacing: 12) {
+                GradientIcon(systemName: "moon.zzz.fill", colors: [Theme.violet, Theme.indigo], size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Фон и память (TrollStore)")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundColor(.primary)
+                    Text("Работа при свёрнутом приложении и максимальный лимит Jetsam")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.leading)
@@ -300,7 +326,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "О приложении", systemImage: "info.circle.fill", tint: Theme.violet)
-            InfoRow(title: "Версия", value: "1.0 (build 7)")
+            InfoRow(title: "Версия", value: "1.1 (build 8)")
             InfoRow(title: "Движок LLM", value: "llama.cpp · Metal/CPU")
             InfoRow(title: "Терминал", value: "встроенный ocsh (JavaScriptCore)")
             InfoRow(title: "Сборка", value: "без кодсайна · CI")

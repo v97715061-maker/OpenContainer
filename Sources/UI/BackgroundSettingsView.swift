@@ -75,6 +75,9 @@ struct BackgroundSettingsView: View {
     private var memoryCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "Лимит памяти (Jetsam)", systemImage: "memorychip.fill", tint: Theme.cyan)
+            InfoRow(title: "Лимит Jetsam", value: "\(keeper.memoryLimitMB) МБ", valueColor: Theme.mint)
+            InfoRow(title: "Цель (максимум)", value: "\(keeper.memoryLimitTargetMB) МБ")
+            InfoRow(title: "Статус лимита", value: keeper.memoryLimitStatus)
             InfoRow(title: "Занято приложением", value: "\(keeper.footprintMB) МБ")
             InfoRow(title: "Запас до Jetsam", value: "\(keeper.availableMemoryMB) МБ")
             InfoRow(title: "Всего RAM", value: "\(keeper.physicalMemoryMB) МБ")
@@ -84,12 +87,13 @@ struct BackgroundSettingsView: View {
             )
             .tint(Theme.cyan)
             Button {
-                keeper.refreshMemory()
+                keeper.applyMaximumMemoryLimit()
             } label: {
-                Label("Обновить данные", systemImage: "arrow.clockwise")
+                Label("Применить максимум и обновить", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(GradientButtonStyle(colors: [Theme.cyan, Theme.indigo]))
+            .disabled(!BackgroundKeeper.isTrollStoreBuild)
         }
         .card()
     }
@@ -99,10 +103,11 @@ struct BackgroundSettingsView: View {
             Text("Как это работает")
                 .font(.system(.footnote, design: .rounded).weight(.semibold))
             Text("""
-            • В .tipa вшиты entitlements com.apple.developer.kernel.increased-memory-limit и com.apple.developer.kernel.increased-debugging-memory-limit — ядро выдаёт приложению максимальный лимит Jetsam, который поддерживает ваша модель iPhone (выше обычного лимита приложений).
-            • Полностью отключить Jetsam или поднять лимит выше значения из device tree нельзя без уязвимости ядра: при исчерпании RAM система сначала убьёт приложение, а не телефон. Поэтому «до kernel panic» — это и есть потолок, разрешённый ядром.
+            • Лимит памяти поднимается напрямую через ядро: приложение с entitlement com.apple.private.memorystatus вызывает memorystatus_control(SET_JETSAM_TASK_LIMIT) и ставит лимит «вся RAM минус 128 МБ» (на этом устройстве это максимум, близкий к пределу без kernel panic). Множитель Jetsam в Dopamine к TrollStore-приложению не применяется: launchd запускает его с лимитом «unlimited», поэтому лимит выставляется из самого приложения.
+            • Дополнительно в .tipa вшиты com.apple.developer.kernel.increased-memory-limit и com.apple.developer.kernel.increased-debugging-memory-limit — они поднимают штатный лимит ядра, если вызов memorystatus_control недоступен.
+            • Полностью отключить Jetsam без уязвимости ядра нельзя: при превышении выставленного лимита система убьёт приложение. Слишком высокий лимит при заполнении RAM может привести к зависанию или перезагрузке (kernel panic) — это ожидаемый риск.
             • Фон удерживается тихим аудиоканалом (режим audio в UIBackgroundModes) + background task. Это расходует батарею; при необходимости выключайте тумблер.
-            • Если фон не включается или приложение вылетает — пришлите версию iOS и текст ошибки/статус с этого экрана.
+            • Если лимит не применяется (в статусе ошибка) — пришлите номер ошибки и версию iOS с этого экрана.
             """)
             .font(.caption)
             .foregroundColor(.secondary)

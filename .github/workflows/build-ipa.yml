@@ -120,6 +120,8 @@ jobs:
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "platform-application"
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.developer.kernel.increased-memory-limit"
           ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.developer.kernel.increased-debugging-memory-limit"
+          ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.private.memorystatus"
+          ldid -e "$APP/OpenContainerAppTrollStore" | grep -q "com.apple.private.kernel.jetsam"
           codesign -dv "$APP/Frameworks/llama.framework" 2>&1 | grep -E "Identifier|Signature"
 
       - name: Package OpenContainer.ipa and OpenContainer.tipa

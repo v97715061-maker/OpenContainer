@@ -4,9 +4,9 @@
 
 Проект не требует App Store, macOS или Xcode на вашем компьютере: сборка `.ipa` и `.tipa` полностью автоматизирована через GitHub Actions.
 
-- **Текущая версия:** `0.1.9 beta` (build 6)
+- **Текущая версия:** `1.2` (build 9)
 - **Минимальная версия iOS:** 16.4
-- **Последний релиз:** [v0.1.9-beta](https://github.com/v97715061-maker/OpenContainer/releases/tag/v0.1.9-beta)
+- **Последний релиз:** [v1.2](https://github.com/v97715061-maker/OpenContainer/releases/tag/v1.2)
 - **Репозиторий:** [github.com/v97715061-maker/OpenContainer](https://github.com/v97715061-maker/OpenContainer)
 
 ---
@@ -42,6 +42,13 @@
 - Проверка формата `GGUF`.
 - Профиль устройства: объём RAM, текущий footprint, оценка лимита jetsam и автоматическая рекомендация модели, которая поместится в память.
 - Выбор активной локальной модели.
+
+### TrollStore: фон и максимальный лимит памяти
+- В «Настройках → Фон и память (TrollStore)» включается режим «Оставаться в фоне»: приложение удерживается тихим аудиоканалом (`UIBackgroundModes: audio`) и фоновой задачей, поэтому агент, загрузки и терминал продолжают работать при свёрнутом окне (по умолчанию включено в `.tipa`).
+- Приложение само вызывает `memorystatus_control(SET_JETSAM_TASK_LIMIT)` (entitlements `com.apple.private.memorystatus` и `com.apple.private.kernel.jetsam`) и ставит лимит «вся RAM минус 128 МБ». Множитель Jetsam в Dopamine применяется только к атрибутам `posix_spawn`, а TrollStore-приложение launchd запускает с лимитом `unlimited`, поэтому лимит выставляется напрямую из процесса.
+- Дополнительно в `.tipa` вшиты `com.apple.developer.kernel.increased-memory-limit`, `com.apple.developer.kernel.increased-debugging-memory-limit` и `com.apple.developer.kernel.extended-virtual-addressing` — штатный лимит ядра для модели устройства.
+- Экран показывает текущий лимит Jetsam, цель, расход, запас до Jetsam и общий объём RAM. Полностью отключить Jetsam без уязвимости ядра нельзя: при превышении лимита система убивает приложение; при заполнении RAM под предел возможна перезагрузка/kernel panic.
+- Функция доступна только в сборке для TrollStore (`.tipa`); в обычной `.ipa` тумблер неактивен.
 
 ### Встроенный Linux-терминал (`ocsh`)
 - Полностью встроенный shell без `Process`, `system`, `popen`, QEMU и внешних бинарников.
@@ -121,14 +128,14 @@ Workflow `.github/workflows/build-ipa.yml`:
 
 ```
 Sources/
-  App/         — точка входа, ContentView, Info.plist
+  App/         — точка входа, ContentView, BackgroundKeeper, Info.plist
   Workspace/   — WorkspaceManager: рабочая папка, bookmarks, файловые операции
   LLM/         — LLMProvider, LocalLlamaProvider (llama.cpp), OpenAICompatibleProvider, ProviderFactory
   Agent/       — AgentLoop, AgentTool, AgentToolParser, AgentToolExecutor
   Hub/         — каталог моделей, загрузка, профиль устройства
   Linux/       — встроенный shell ocsh, ShellFS, команды
   Sandbox/     — SandboxEngine на JavaScriptCore
-  UI/          — экраны чата, моделей, файлов, терминала, настроек, компоненты
+  UI/          — экраны чата, моделей, файлов, терминала, настроек, фона/памяти, компоненты
   OpenContainerAppTests/ — unit-тесты
 Config/
   TrollStore.entitlements
